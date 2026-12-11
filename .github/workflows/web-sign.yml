@@ -97,7 +97,7 @@ jobs:
           if [ "$(jq -r .strip spec.json)" = "true" ]; then
             rm -rf app/Payload/*.app/PlugIns app/Payload/*.app/Extensions app/Payload/*.app/Watch app/Payload/*.app/com.apple.WatchPlaceholder
           fi
-          zsign -k key.pem -c cert.pem -m profile.mobileprovision -b "$(jq -r .bundleId spec.json)" -z 6 -o out.ipa app/Payload/*.app
+          zsign -k key.pem -c cert.pem -m profile.mobileprovision -b "$(jq -r .bundleId spec.json)" -z 6 -o out.ipa app
           ls -la out.ipa
 
       - name: Upload signed IPA
