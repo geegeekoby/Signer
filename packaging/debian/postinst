@@ -1,0 +1,19 @@
+#!/bin/sh
+# Signer rootless postinst
+APP=/var/jb/Applications/Signer.app
+ENT=/var/jb/usr/share/signer/Signer.entitlements
+PATH="/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH"
+
+if [ "$1" = "configure" ] || [ -z "$1" ]; then
+  if command -v ldid >/dev/null 2>&1 && [ -f "$ENT" ]; then
+    # Re-sign embedded dylibs/framework binaries, then the main binary with the app's entitlements.
+    find "$APP/Frameworks" -type f \( -name '*.dylib' -o -perm -u+x \) 2>/dev/null | while read -r f; do
+      ldid -S "$f" >/dev/null 2>&1 || true
+    done
+    ldid -S"$ENT" "$APP/Feather" || echo "Signer: ldid re-sign failed (continuing)"
+  fi
+  if command -v uicache >/dev/null 2>&1; then
+    uicache -p "$APP" || true
+  fi
+fi
+exit 0
