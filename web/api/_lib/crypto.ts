@@ -1,4 +1,4 @@
-// Part of Signer (GPL-3.0-or-later). Encryption + signed tokens for the owner-only web signer.
+// Part of Assign (GPL-3.0-or-later). Encryption + signed tokens for the owner-only Assign web app.
 import crypto from "node:crypto";
 
 function secret(name = "SIGNER_SECRET"): Buffer {

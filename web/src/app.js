@@ -1,4 +1,4 @@
-// Signer Web page script. Bundled by scripts/build.mjs into public/app.js (target Safari/iOS 16.4+).
+// Assign Web page script. Bundled by scripts/build.mjs into public/app.js (target Safari/iOS 16.4+).
 import { upload } from "@vercel/blob/client";
 const $ = (id) => document.getElementById(id);
 const api = async (path, opts = {}) => { const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts }); const j = await r.json().catch(() => ({})); if (!r.ok && !j.needs2fa) throw new Error(j.error || ("HTTP " + r.status)); return j; };
@@ -94,7 +94,7 @@ $("sb").onclick = async () => {
       if (s.status === "done") { $("st").textContent = "Signed as " + s.bundleId + ". Tap Install, then check your home screen."; $("inst").href = s.installUrl; $("inst").classList.remove("hide"); return; }
       if (s.status === "failed") throw new Error(s.error || "Signing failed");
       $("st").textContent = s.status === "signing" ? "Signing…" : "Waiting for a GitHub runner…"; }
-    throw new Error("Timed out waiting for the signer");
+    throw new Error("Timed out waiting for the signing job");
   } catch (e) { $("se").textContent = e.message; } finally { $("sb").disabled = false; $("pr").classList.add("hide"); }
 };
 refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; });

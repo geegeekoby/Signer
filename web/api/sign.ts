@@ -29,19 +29,19 @@ export async function POST(req: Request) {
     const dev = new DevClient(apple.session.adsid, apple.xcode);
     const teamId: string = apple.team.teamId;
     try { await dev.listTeams(); } catch { return json({ error: "Your Apple session expired. Sign in again." }, 401); }
-    await dev.ensureDevice(teamId, "Signer " + (device.product || "iPhone"), device.udid);
+    await dev.ensureDevice(teamId, "Assign " + (device.product || "iPhone"), device.udid);
 
     let cert = await loadState<{ serial: string; keyPem: string; certPem: string }>("cert-" + teamId);
     let certs = await dev.listCerts(teamId);
     if (!cert || !certs.some(c => c.serial.toLowerCase() === cert!.serial.toLowerCase())) {
       const { keyPem, csrPem } = makeKeyAndCSR();
       let serial: string;
-      try { serial = await dev.submitCSR(teamId, csrPem, "Signer Web"); }
+      try { serial = await dev.submitCSR(teamId, csrPem, "Assign Web"); }
       catch (e) {
-        const ours = certs.filter(c => (c.machineName || "").startsWith("Signer"));
+        const ours = certs.filter(c => (c.machineName || "").startsWith("Assign") || (c.machineName || "").startsWith("Signer"));
         if (!ours.length) throw e;
         for (const c of ours) await dev.revokeCert(teamId, c.serial);
-        serial = await dev.submitCSR(teamId, csrPem, "Signer Web");
+        serial = await dev.submitCSR(teamId, csrPem, "Assign Web");
       }
       certs = await dev.listCerts(teamId);
       const mine = certs.find(c => c.serial.toLowerCase() === serial.toLowerCase());

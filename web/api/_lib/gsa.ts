@@ -1,4 +1,4 @@
-// Part of Signer (GPL-3.0-or-later). Apple ID sign-in against GrandSlam (SRP-6a, 2FA, app tokens).
+// Part of Assign (GPL-3.0-or-later). Apple ID sign-in against GrandSlam (SRP-6a, 2FA, app tokens).
 // Protocol logic ported from Impactor's plume_core (https://github.com/claration/impactor, MPL-2.0); this file is also available under MPL-2.0.
 // Passwords are used only in memory for the SRP exchange and are never logged or stored.
 import crypto from "node:crypto";

@@ -1,4 +1,4 @@
-// Part of Signer (GPL-3.0-or-later). Apple developer services (QH65B2) client.
+// Part of Assign (GPL-3.0-or-later). Apple developer services (QH65B2) client.
 // Ported from Impactor's plume_core (https://github.com/claration/impactor, MPL-2.0); this file is also available under MPL-2.0.
 import crypto from "node:crypto";
 import * as plist from "plist";
@@ -43,7 +43,7 @@ export class DevClient {
     const r = await this.send("ios/listAppIds.action", { teamId });
     const hit = (r.appIds || []).find((a: any) => a.identifier === identifier);
     if (hit) return String(hit.appIdId);
-    const clean = name.replace(/[^A-Za-z]/g, "").slice(0, 48) || "SignerApp";
+    const clean = name.replace(/[^A-Za-z]/g, "").slice(0, 48) || "AssignApp";
     const a = await this.send("ios/addAppId.action", { teamId, name: clean, identifier });
     return String(a.appId?.appIdId);
   }
@@ -60,7 +60,7 @@ export function makeKeyAndCSR() {
   const keyPem = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
   const csr = forge.pki.createCertificationRequest();
   csr.publicKey = forge.pki.publicKeyFromPem(publicKey.export({ type: "spki", format: "pem" }).toString());
-  csr.setSubject([{ name: "countryName", value: "US" }, { name: "commonName", value: "Signer Web" }]);
+  csr.setSubject([{ name: "countryName", value: "US" }, { name: "commonName", value: "Assign Web" }]);
   csr.sign(forge.pki.privateKeyFromPem(keyPem) as forge.pki.rsa.PrivateKey, forge.md.sha256.create());
   return { keyPem, csrPem: forge.pki.certificationRequestToPem(csr) };
 }

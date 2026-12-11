@@ -2,8 +2,10 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -32,7 +34,7 @@ jobs:
       - name: Work out version
         id: ver
         run: |
-          BASE=$(grep '^FEATHER_PROJECT_VERSION=' Feather.xcconfig | cut -d= -f2)
+          BASE=$(grep '^ASSIGN_PROJECT_VERSION=' Assign.xcconfig | cut -d= -f2)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
           else
@@ -40,6 +42,15 @@ jobs:
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Version: $V"
+
+      - name: Self-test Apple ID crypto (SRP / BigUInt)
+        run: |
+          swiftc -O -o /tmp/assign-selftest \
+            Assign/AppleID/Crypto/BigUInt.swift \
+            Assign/AppleID/Crypto/AppleIDCrypto.swift \
+            Assign/AppleID/Crypto/GSASRPClient.swift \
+            scripts/selftest/main.swift
+          /tmp/assign-selftest
 
       - name: Build (unsigned)
         run: make iphoneos
@@ -50,14 +61,14 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Signer-ipa
-          path: packages/Signer.ipa
+          name: Assign-ipa
+          path: packages/Assign.ipa
           if-no-files-found: error
 
       - name: Upload deb
         uses: actions/upload-artifact@v4
         with:
-          name: Signer-deb
+          name: Assign-deb
           path: packages/*.deb
           if-no-files-found: error
 
@@ -65,7 +76,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Signer ${{ github.ref_name }}
+          name: Assign ${{ github.ref_name }}
           files: |
-            packages/Signer.ipa
+            packages/Assign.ipa
             packages/*.deb

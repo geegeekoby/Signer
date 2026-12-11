@@ -1,6 +1,6 @@
 name: Web sign
 
-# Started only by the Signer web app (api/sign.ts) with a fine-grained token.
+# Started only by the Assign web app (api/sign.ts) with a fine-grained token.
 # Inputs carry no secrets: the runner proves itself to the web app with HMAC(SIGNER_RUNNER_SECRET, job_id),
 # fetches the one-time job (IPA URL, dev key/cert/profile) over HTTPS, signs, and uploads to a one-time Blob path.
 on:
@@ -12,10 +12,10 @@ on:
   workflow_dispatch:
     inputs:
       job_id:
-        description: Signer web job id
+        description: Assign web job id
         required: true
       callback:
-        description: Signer web base URL (https)
+        description: Assign web base URL (https)
         required: true
 
 permissions:
