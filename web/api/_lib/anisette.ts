@@ -2,6 +2,7 @@
 // Impactor's omnisette (https://github.com/claration/impactor, MPL-2.0); this file is also available under MPL-2.0.
 import crypto from "node:crypto";
 import * as plist from "plist";
+import { appleFetch } from "./appletls.js";
 import { loadState, saveState } from "./store.js";
 
 const SERVER = (process.env.ANISETTE_URL || "https://ani.sidestore.io").replace(/\/+$/, "");
@@ -45,7 +46,7 @@ function appleHeaders(info: Info, clientInfo: string, id: Buffer): Record<string
 const plistBody = (req: Record<string, unknown>) => plist.build({ Header: {}, Request: req } as any);
 
 async function provision(info: Info, id: Buffer): Promise<string> {
-  const lookup = plist.parse(await (await fetch("https://gsa.apple.com/grandslam/GsService2/lookup", { headers: appleHeaders(info, LOOKUP_CLIENT_INFO, id) })).text()) as any;
+  const lookup = plist.parse(await (await appleFetch("https://gsa.apple.com/grandslam/GsService2/lookup", { headers: appleHeaders(info, LOOKUP_CLIENT_INFO, id) })).text()) as any;
   const startURL = lookup.urls.midStartProvisioning, endURL = lookup.urls.midFinishProvisioning;
   const ws = new WebSocket(SERVER.replace(/^http/, "ws") + "/v3/provisioning_session");
   return await new Promise<string>((resolve, reject) => {
@@ -58,11 +59,11 @@ async function provision(info: Info, id: Buffer): Promise<string> {
         switch (msg.result) {
           case "GiveIdentifier": ws.send(JSON.stringify({ identifier: id.toString("base64") })); break;
           case "GiveStartProvisioningData": {
-            const r = plist.parse(await (await fetch(startURL, { method: "POST", headers: appleHeaders(info, info.client_info, id), body: plistBody({}) })).text()) as any;
+            const r = plist.parse(await (await appleFetch(startURL, { method: "POST", headers: appleHeaders(info, info.client_info, id), body: plistBody({}) })).text()) as any;
             ws.send(JSON.stringify({ spim: r.Response.spim })); break;
           }
           case "GiveEndProvisioningData": {
-            const r = plist.parse(await (await fetch(endURL, { method: "POST", headers: appleHeaders(info, info.client_info, id), body: plistBody({ cpim: msg.cpim }) })).text()) as any;
+            const r = plist.parse(await (await appleFetch(endURL, { method: "POST", headers: appleHeaders(info, info.client_info, id), body: plistBody({ cpim: msg.cpim }) })).text()) as any;
             ws.send(JSON.stringify({ ptm: r.Response.ptm, tk: r.Response.tk })); break;
           }
           case "ProvisioningSuccess": clearTimeout(timer); ws.close(); resolve(msg.adi_pb); break;

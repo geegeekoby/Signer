@@ -7,4 +7,8 @@ export function cookie(req: Request, name: string): string | null {
 }
 export const isOwner = (req: Request) => !!verifyToken<{ exp: number; o: 1 }>(cookie(req, "signer_auth"));
 export const origin = (req: Request) => { const u = new URL(req.url); return u.protocol + "//" + u.host; };
-export function errMsg(e: unknown) { return e instanceof Error ? e.message : String(e); }
+export function errMsg(e: unknown) {
+  if (!(e instanceof Error)) return String(e);
+  const c = (e as any).cause;
+  return c ? e.message + " (" + (c.code || c.message || c) + ")" : e.message;
+}

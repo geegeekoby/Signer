@@ -3,6 +3,7 @@
 // Passwords are used only in memory for the SRP exchange and are never logged or stored.
 import crypto from "node:crypto";
 import * as plist from "plist";
+import { appleFetch } from "./appletls.js";
 import { anisetteHeaders, clientInfoHeader } from "./anisette.js";
 
 const N = BigInt("0xAC6BDB41324A9A9BF166DE5E1389582FAF72B6651987EE07FC3192943DB56050A37329CBB4A099ED8193E0757767A13DD52312AB4B03310DCD7F48A9DA04FD50E8083969EDB767B0CF6095179A163AB3661A05FBD5FAAAE82918A9962F0B93B855F97993EC975EEAA80D740ADBF4FF747359D041D5C33EA71D281E446B14773BCA97B43A23FB801676BD207A436C6481F1D2B9078717461A5B9D32E688F87748544523B524B0D57D5EA77A2775D2ECFA032CFBDBF52FB3786160279004E57AE6AF874E7303CE53299CCC041C7BC308D82A5698F3A8D0C38271AE35F8E9DBFBB694B5C803D89F7AE435DE236D525F54759B65E372FCD68EF20FA7111F9E4AFF73");
@@ -20,7 +21,7 @@ export type GsaSession = { appleID: string; adsid: string; idmsToken: string; sk
 export type LoginResult = { state: "loggedIn" | "device2fa" | "sms2fa"; spd: Spd } | { state: "extra"; step: string; spd: Spd };
 
 async function gsaPost(request: Record<string, unknown>) {
-  const res = await fetch("https://gsa.apple.com/grandslam/GsService2", {
+  const res = await appleFetch("https://gsa.apple.com/grandslam/GsService2", {
     method: "POST",
     headers: { "Content-Type": "text/x-xml-plist", Accept: "*/*", "User-Agent": "akd/1.0 CFNetwork/978.0.7 Darwin/18.7.0", "X-MMe-Client-Info": await clientInfoHeader() },
     body: plist.build({ Header: { Version: "1.0.1" }, Request: request } as any),
@@ -84,27 +85,27 @@ async function tfHeaders(id: Identity, jsonBody: boolean) {
     "User-Agent": "Xcode", "Accept-Language": "en-us", "X-Apple-Identity-Token": Buffer.from(id.adsid + ":" + id.token).toString("base64"), Loc: h["X-Apple-Locale"] || "en_US" };
 }
 export async function sendDeviceCode(id: Identity) {
-  const r = await fetch("https://gsa.apple.com/auth/verify/trusteddevice", { headers: await tfHeaders(id, false) });
+  const r = await appleFetch("https://gsa.apple.com/auth/verify/trusteddevice", { headers: await tfHeaders(id, false) });
   if (!r.ok) throw new AppleError(r.status, "Couldn't send the code to your devices");
 }
 export async function trustedPhones(id: Identity): Promise<{ id: number; numberWithDialCode: string }[]> {
   try {
-    const r = await fetch("https://gsa.apple.com/auth", { headers: await tfHeaders(id, true) });
+    const r = await appleFetch("https://gsa.apple.com/auth", { headers: await tfHeaders(id, true) });
     const d = (await r.json()) as any;
     return (d.trustedPhoneNumbers || []).map((p: any) => ({ id: p.id, numberWithDialCode: p.numberWithDialCode }));
   } catch { return []; }
 }
 export async function sendSMS(id: Identity, phoneId: number) {
-  const r = await fetch("https://gsa.apple.com/auth/verify/phone", { method: "PUT", headers: await tfHeaders(id, true), body: JSON.stringify({ phoneNumber: { id: phoneId }, mode: "sms" }) });
+  const r = await appleFetch("https://gsa.apple.com/auth/verify/phone", { method: "PUT", headers: await tfHeaders(id, true), body: JSON.stringify({ phoneNumber: { id: phoneId }, mode: "sms" }) });
   if (!r.ok) throw new AppleError(r.status, "Couldn't send the SMS code");
 }
 export async function verifyDeviceCode(id: Identity, code: string) {
-  const r = await fetch("https://gsa.apple.com/grandslam/GsService2/validate", { headers: { ...(await tfHeaders(id, false)), "security-code": code } });
+  const r = await appleFetch("https://gsa.apple.com/grandslam/GsService2/validate", { headers: { ...(await tfHeaders(id, false)), "security-code": code } });
   let d: any; try { d = plist.parse(await r.text()); } catch { throw new AppleError(-1, "That verification code was not accepted."); }
   checkStatus(d);
 }
 export async function verifySMSCode(id: Identity, phoneId: number, code: string) {
-  const r = await fetch("https://gsa.apple.com/auth/verify/phone/securitycode", { method: "POST", headers: await tfHeaders(id, true),
+  const r = await appleFetch("https://gsa.apple.com/auth/verify/phone/securitycode", { method: "POST", headers: await tfHeaders(id, true),
     body: JSON.stringify({ phoneNumber: { id: phoneId }, mode: "sms", securityCode: { code } }) });
   if (!r.ok) throw new AppleError(r.status, "That verification code was not accepted.");
 }
