@@ -11,6 +11,9 @@ based on Feather v2.10.1. All signing, injection and install code comes from Fea
 Like Feather, Signer is licensed under the **GNU General Public License v3.0**; see [LICENSE](LICENSE).
 
 Changes from upstream so far:
+- Own layout: Home (identity health, quick actions, recent apps), Apps, Discover and Identity tabs; Settings behind the gear on Home
+- Own name, icon set, teal theme and artwork; Xcode project, target, scheme and binary renamed to `Signer`
+- URL scheme `signer://` (import-certificate, export-certificate, source, install)
 - Display name `Signer`, bundle identifier `com.geegeekoby.signer`
 - New CI workflow (`.github/workflows/build.yml`) that builds an unsigned `Signer.ipa` plus a rootless `.deb`
 - Upstream release/repo-update/issue workflows removed

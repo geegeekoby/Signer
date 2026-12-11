@@ -186,7 +186,7 @@ struct SignerAppsView: View {
 
 struct AcknowledgementsView: View {
 	private let items: [(String, String, String)] = [
-		("Feather", "GPL-3.0", "Signer is a fork of Feather by Samara M (claration/khcrysalis). https://github.com/claration/feather"),
+		("Feather", "GPL-3.0", "Signer is based on Feather by Samara M (khcrysalis / claration) and contributors. Copyright (c) 2024 Samara M. Licensed under GPL-3.0. https://github.com/khcrysalis/Feather"),
 		("Impactor (plume_core, omnisette)", "MIT / MPL-2.0", "Apple ID sign-in, anisette and developer-services protocol logic ported from Impactor. https://github.com/claration/impactor"),
 		("LiveContainer", "AGPL-3.0", "The idea of running apps inside the host process comes from LiveContainer by Duy Tran (khanhduytran0) and contributors. Signer's host is its own implementation and contains no LiveContainer code. https://github.com/LiveContainer/LiveContainer"),
 		("SideStore / AltStore", "AGPL-3.0", "Reference for the Apple ID signing flow (no code copied). https://github.com/SideStore/SideStore"),
