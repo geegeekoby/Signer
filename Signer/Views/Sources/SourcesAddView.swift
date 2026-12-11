@@ -50,7 +50,11 @@ struct SourcesAddView: View {
 		"https://stikdebug.xyz/index.json",
 		"https://apps.manicemu.site/altstore",
 		"https://alt.crystall1ne.dev",
-		"https://mikevillarroel.github.io/mikebuilds-source/originals.json"
+		"https://mikevillarroel.github.io/mikebuilds-source/originals.json",
+		// Added by Signer (verified Dec 2026)
+		"https://apps.altstore.io",
+		"https://apps.sidestore.io",
+		"https://ish.app/altstore.json"
 	].map { URL(string: $0)! }
 	
 	@State private var _isImporting = false
@@ -101,7 +105,7 @@ struct SourcesAddView: View {
 				}
 				
 				if !_filteredRecommendedSourcesData.isEmpty {
-					NBSection(.localized("Featured")) {
+					NBSection(.localized("Recommended")) {
 						ForEach(_filteredRecommendedSourcesData, id: \.url) { (url, source) in
 							HStack(spacing: 2) {
 								FRIconCellView(
@@ -119,7 +123,7 @@ struct SourcesAddView: View {
 							}
 						}
 					} footer: {
-						Text(.localized("Open an [issue](https://github.com/claration/Feather/issues) on GitHub if you want your source to be featured."))
+						Text(.localized("Hand-picked AltStore-format sources. Tap Add to follow one."))
 					}
 				}
 			}

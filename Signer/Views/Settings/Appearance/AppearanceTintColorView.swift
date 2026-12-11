@@ -9,9 +9,9 @@ import SwiftUI
 
 // MARK: - View
 struct AppearanceTintColorView: View {
-	@AppStorage("Signer.userTintColor") private var _selectedColorHex: String = "#848ef9"
+	@AppStorage("Signer.userTintColor") private var _selectedColorHex: String = "#14B8A6"
 	private let _tintOptions: [(name: String, hex: String)] = [
-		("Default", 		"#848ef9"),
+		("Signer Teal", 		"#14B8A6"),
 		("V2", 				"#B496DC"),
 		("Berry",   		"#ff7a83"),
 		("Cool Blue", 		"#4161F1"),

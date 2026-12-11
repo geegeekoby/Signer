@@ -29,7 +29,7 @@ struct AppearanceView: View {
 	]
 	
 	@AppStorage("Signer.userTintColor")
-	private var _selectedColorHex: String = "#848ef9"
+	private var _selectedColorHex: String = "#14B8A6"
 	
 	private var _tintColorBinding: Binding<Color> {
 		Binding(

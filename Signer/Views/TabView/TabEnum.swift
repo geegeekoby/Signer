@@ -3,56 +3,63 @@
 //  Signer
 //
 //  Created by samara on 22.03.2025.
+//  Reworked for Signer's Home / Apps / Discover / Identity layout.
 //
 
 import SwiftUI
 import NimbleViews
 
 enum TabEnum: String, CaseIterable, Hashable {
-	case sources
-	case library
+	case home
+	case apps
+	case discover
+	case identity
 	case settings
-	case certificates
 	
 	var title: String {
 		switch self {
-		case .sources:     	return .localized("Sources")
-		case .library: 		return .localized("Library")
-		case .settings: 	return .localized("Settings")
-		case .certificates:	return .localized("Certificates")
+		case .home:      return .localized("Home")
+		case .apps:      return .localized("Apps")
+		case .discover:  return .localized("Discover")
+		case .identity:  return .localized("Identity")
+		case .settings:  return .localized("Settings")
 		}
 	}
 	
 	var icon: String {
 		switch self {
-		case .sources: 		return "globe.desk"
-		case .library: 		return "square.grid.2x2"
-		case .settings: 	return "gearshape.2"
-		case .certificates: return "person.text.rectangle"
+		case .home:      return "house.fill"
+		case .apps:      return "shippingbox.fill"
+		case .discover:  return "safari.fill"
+		case .identity:  return "checkmark.seal.fill"
+		case .settings:  return "gearshape.fill"
 		}
 	}
 	
 	@ViewBuilder
 	static func view(for tab: TabEnum) -> some View {
 		switch tab {
-		case .sources: SourcesView()
-		case .library: LibraryView()
+		case .home: HomeView()
+		case .apps: LibraryView()
+		case .discover: SourcesView()
+		case .identity: IdentityView()
 		case .settings: SettingsView()
-		case .certificates: NBNavigationView(.localized("Certificates")) { CertificatesView() }
 		}
 	}
 	
+	/// Settings lives behind the gear on Home on iPhone; iPad can add it to the sidebar.
 	static var defaultTabs: [TabEnum] {
 		return [
-			.sources,
-			.library,
-			.settings
+			.home,
+			.apps,
+			.discover,
+			.identity
 		]
 	}
 	
 	static var customizableTabs: [TabEnum] {
 		return [
-			.certificates
+			.settings
 		]
 	}
 }

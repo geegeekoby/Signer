@@ -67,7 +67,7 @@ struct SigningView: View {
 							Button {
 								_start()
 							} label: {
-								NBSheetButton(title: .localized("Start Signing"), style: .prominent)
+								NBSheetButton(title: .localized("Sign App"), style: .prominent)
 									.padding()
 							}
 							.buttonStyle(.plain)
@@ -80,10 +80,13 @@ struct SigningView: View {
 			.toolbar {
 				NBToolbarButton(role: .dismiss)
 				ToolbarItem(placement: .principal) {
-					Image("Glyph")
-						.resizable()
-						.scaledToFit()
-						.frame(height: 38)
+					VStack(spacing: 0) {
+						Text(.localized("Sign"))
+							.font(.system(.headline, design: .rounded))
+						Text(app.name ?? "")
+							.font(.caption)
+							.foregroundStyle(.secondary)
+					}
 				}
 				NBToolbarButton(
 					.localized("Reset"),
@@ -151,7 +154,7 @@ struct SigningView: View {
 extension SigningView {
 	@ViewBuilder
 	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
-		NBSection(.localized("Customization")) {
+		NBSection(.localized("Step 1 · App")) {
 			Menu {
 				Button(.localized("Select Alternative Icon"), systemImage: "app.dashed") { _isAltPickerPresenting = true }
 				Button(.localized("Choose from Files"), systemImage: "folder") { _isFilePickerPresenting = true }
@@ -191,7 +194,7 @@ extension SigningView {
 	
 	@ViewBuilder
 	private func _cert() -> some View {
-		NBSection(.localized("Signing")) {
+		NBSection(.localized("Step 2 · Identity")) {
 			if let cert = _selectedCert() {
 				NavigationLink {
 					CertificatesView(selectedCert: $_temporaryCertificate)
@@ -210,7 +213,7 @@ extension SigningView {
 	
 	@ViewBuilder
 	private func _customizationProperties(for app: AppInfoPresentable) -> some View {
-		NBSection(.localized("Advanced")) {
+		NBSection(.localized("Step 3 · Tweaks & Options")) {
 			DisclosureGroup(.localized("Modify")) {
 				NavigationLink(.localized("Existing Dylibs")) {
 					SigningDylibView(

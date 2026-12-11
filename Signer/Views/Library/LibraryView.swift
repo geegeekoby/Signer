@@ -71,7 +71,7 @@ struct LibraryView: View {
 	
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("Library")) {
+		NBNavigationView(.localized("Apps")) {
 			NBListAdaptable {
 				if
 					!_filteredSignedApps.isEmpty,
@@ -99,7 +99,7 @@ struct LibraryView: View {
 					_selectedScope == .all || _selectedScope == .imported
 				{
 					NBSection(
-						.localized("Imported"),
+						.localized("Unsigned"),
 						secondary: _filteredImportedApps.count.description
 					) {
 						ForEach(_filteredImportedApps, id: \.uuid) { app in
@@ -127,20 +127,18 @@ struct LibraryView: View {
 					_filteredSignedApps.isEmpty,
 					_filteredImportedApps.isEmpty
 				{
-					if #available(iOS 17, *) {
-						ContentUnavailableView {
-							Label(.localized("No Apps"), systemImage: "questionmark.app.fill")
-						} description: {
-							Text(.localized("Get started by importing your first IPA file."))
-						} actions: {
-							Menu {
-								_importActions()
-							} label: {
-								NBButton(.localized("Import"), style: .text)
-							}
+					SignerEmptyState(
+						systemImage: "shippingbox",
+						title: .localized("No apps yet"),
+						message: .localized("Import an IPA from Files or a link, or download one from Discover.")
+					) {
+						Menu {
+							_importActions()
+						} label: {
+							Label(.localized("Import"), systemImage: "plus")
 						}
+						.buttonStyle(SignerPillButtonStyle())
 					}
-				}
 			}
 			.toolbar {
 				ToolbarItem(placement: .topBarLeading) {
@@ -349,7 +347,7 @@ extension LibraryView {
 			switch self {
 			case .all: return .localized("All")
 			case .signed: return .localized("Signed")
-			case .imported: return .localized("Imported")
+			case .imported: return .localized("Unsigned")
 			}
 		}
 	}

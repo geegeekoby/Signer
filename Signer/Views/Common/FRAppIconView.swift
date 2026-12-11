@@ -73,7 +73,7 @@ struct FRAppIconView: View {
 	@Environment(\.colorScheme) private var colorScheme
 	@StateObject private var loader = FRAppIconLoader()
 	
-	@AppStorage("Signer.userTintColor") private var selectedColorHex: String = "#848ef9"
+	@AppStorage("Signer.userTintColor") private var selectedColorHex: String = "#14B8A6"
 	@AppStorage("Signer.shouldTintIcons") private var shouldTintIcons: Bool = false
 	@AppStorage("Signer.shouldChangeIconsBasedOffStyle") private var shouldChangeIconsBasedOffStyle: Bool = false
 	

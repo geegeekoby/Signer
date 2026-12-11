@@ -13,9 +13,6 @@ import NimbleViews
 // MARK: - View
 struct SourcesView: View {
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
-	#if !NIGHTLY && !DEBUG
-		@AppStorage("Signer.shouldStar") private var _shouldStar: Int = 0
-	#endif
 	@StateObject var viewModel = SourcesViewModel.shared
 	@State private var _isAddingPresenting = false
 	@State private var _addingSourceLoading = false
@@ -33,7 +30,7 @@ struct SourcesView: View {
 	
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("Sources")) {
+		NBNavigationView(.localized("Discover")) {
 			NBListAdaptable {
 				if !_filteredSources.isEmpty {
 					Section {
@@ -44,8 +41,8 @@ struct SourcesView: View {
 							HStack(spacing: 18) {
 								Image("Repositories").appIconStyle()
 								NBTitleWithSubtitleView(
-									title: .localized("All Repositories"),
-									subtitle: .localized("See all apps from your sources")
+									title: .localized("Browse All"),
+									subtitle: .localized("Every app from every source you follow")
 								)
 							}
 							.padding(isRegular ? 12 : 0)
@@ -60,7 +57,7 @@ struct SourcesView: View {
 					}
 					
 					NBSection(
-						.localized("Repositories"),
+						.localized("Your Sources"),
 						secondary: _filteredSources.count.description
 					) {
 						ForEach(_filteredSources) { source in
@@ -77,20 +74,14 @@ struct SourcesView: View {
 			.searchable(text: $_searchText, placement: .platform())
 			.overlay {
 				if _filteredSources.isEmpty {
-					if #available(iOS 17, *) {
-						ContentUnavailableView {
-							Label(.localized("No Repositories"), systemImage: "globe.desk.fill")
-						} description: {
-							Text(.localized("Get started by adding your first repository."))
-						} actions: {
-							Button {
-								_isAddingPresenting = true
-							} label: {
-								NBButton(.localized("Add Source"), style: .text)
-							}
-						}
+					SignerEmptyState(
+						systemImage: "safari",
+						title: .localized("No sources yet"),
+						message: .localized("Add an AltStore-format source to browse and download apps.")
+					) {
+						Button(.localized("Add Source")) { _isAddingPresenting = true }
+							.buttonStyle(SignerPillButtonStyle())
 					}
-				}
 			}
 			.toolbar {
 				NBToolbarButton(
@@ -112,23 +103,5 @@ struct SourcesView: View {
 		.task(id: Array(_sources)) {
 			await viewModel.fetchSources(_sources)
 		}
-		#if !NIGHTLY && !DEBUG
-		.onAppear {
-				guard _shouldStar < 6 else { return }; _shouldStar += 1
-				guard _shouldStar == 6 else { return }
-			
-				let github = UIAlertAction(title: "GitHub", style: .default) { _ in
-					UIApplication.open("https://github.com/khcrysalis/Feather")
-				}
-			
-				let cancel = UIAlertAction(title: .localized("Dismiss"), style: .cancel)
-			
-				UIAlertController.showAlert(
-					title: .localized("Enjoying %@?", arguments: Bundle.main.name),
-					message: .localized("Go to our GitHub and give us a star!"),
-					actions: [github, cancel]
-				)
-			}
-		#endif
 	}
 }

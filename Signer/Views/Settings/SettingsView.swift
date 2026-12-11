@@ -3,6 +3,7 @@
 //  Signer
 //
 //  Created by samara on 10.04.2025.
+//  Reorganised for Signer.
 //
 
 import SwiftUI
@@ -13,94 +14,79 @@ import IDeviceSwift
 
 // MARK: - View
 struct SettingsView: View {
-	@AppStorage("Signer.selectedCert") private var _storedSelectedCert: Int = 0
+	@Environment(\.dismiss) private var dismiss
 	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
 	
-	// MARK: Fetch
-	@FetchRequest(
-		entity: CertificatePair.entity(),
-		sortDescriptors: [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)],
-		animation: .snappy
-	) private var _certificates: FetchedResults<CertificatePair>
-	
-	private var selectedCertificate: CertificatePair? {
-		guard
-			_storedSelectedCert >= 0,
-			_storedSelectedCert < _certificates.count
-		else {
-			return nil
-		}
-		return _certificates[_storedSelectedCert]
-	}
-
-    
-	private let _donationsUrl = "https://github.com/sponsors/claration"
-	private let _githubUrl = "https://github.com/claration/Feather"
-    
 	// MARK: Body
 	var body: some View {
 		NBNavigationView(.localized("Settings")) {
 			Form {
-				#if !NIGHTLY && !DEBUG
-					SettingsDonationCellView(site: _donationsUrl)
-				#endif
-                
-				_feedback()
-                
-				Section {
-					NavigationLink(destination: AppearanceView()) {
-						Label(.localized("Appearance"), systemImage: "paintbrush")
-					}
-					NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
-						Label(.localized("App Icon"), systemImage: "app.badge")
-					}
-				}
-                
-				NBSection(.localized("Certificates")) {
-                    
-					if let cert = selectedCertificate {
-						CertificatesCellView(cert: cert)
-					} else {
-						Text(.localized("No Certificate"))
-							.font(.footnote)
-							.foregroundColor(.disabled())
-					}
+				_header()
+				
+				NBSection(.localized("Identity")) {
 					NavigationLink(destination: CertificatesView()) {
-						Label(.localized("Certificates"), systemImage: "checkmark.seal")
+						_label(.localized("Certificates"), "person.text.rectangle.fill")
 					}
 					NavigationLink(destination: AppleIDView()) {
-						Label(.localized("Apple ID"), systemImage: "person.crop.circle")
+						_label(.localized("Apple ID"), "person.crop.circle.fill")
 					}
 					NavigationLink(destination: SignerAppsView()) {
-						Label(.localized("Signer Apps"), systemImage: "square.stack.3d.up")
+						_label(.localized("Signer Apps"), "square.stack.3d.up.fill")
 					}
-                 
 				} footer: {
-					Text(.localized("Add and manage certificates used for signing applications."))
+					Text(.localized("Certificates you own, Apple ID signing, and apps that run inside Signer."))
 				}
-                
-				NBSection(.localized("Features")) {
+				
+				NBSection(.localized("Signing & Install")) {
 					NavigationLink(destination: ConfigurationView()) {
-						Label(.localized("Signing Options"), systemImage: "signature")
-					}
-					NavigationLink(destination: ArchiveView()) {
-						Label(.localized("Archive & Compression"), systemImage: "archivebox")
+						_label(.localized("Signing Defaults"), "signature")
 					}
 					NavigationLink(destination: InstallationView()) {
-						Label(.localized("Installation"), systemImage: "arrow.down.circle")
+						_label(.localized("Installation"), "arrow.down.app.fill")
+					}
+					NavigationLink(destination: ArchiveView()) {
+						_label(.localized("Archive & Compression"), "archivebox.fill")
 					}
 				} footer: {
-					Text(.localized("Configure the apps way of installing, its zip compression levels, and custom modifications to apps."))
+					Text(.localized("Default signing options, how apps get installed, and zip compression."))
 				}
-                
-				_directories()
-                
+				
+				NBSection(.localized("Look & Feel")) {
+					NavigationLink(destination: AppearanceView()) {
+						_label(.localized("Appearance"), "paintpalette.fill")
+					}
+					NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
+						_label(.localized("App Icon"), "app.badge.fill")
+					}
+				}
+				
+				NBSection(.localized("Files")) {
+					Button { UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!) } label: {
+						_label(.localized("Open Documents"), "folder.fill")
+					}
+					Button { UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!) } label: {
+						_label(.localized("Open Archives"), "archivebox.circle.fill")
+					}
+					Button { UIApplication.open(FileManager.default.certificates.toSharedDocumentsURL()!) } label: {
+						_label(.localized("Open Certificates"), "lock.doc.fill")
+					}
+				}
+				
+				NBSection(.localized("About")) {
+					NavigationLink(destination: AboutView()) {
+						_label(.localized("About Signer"), "info.circle.fill")
+					}
+					NavigationLink(destination: AcknowledgementsView()) {
+						_label(.localized("Acknowledgements"), "doc.text.fill")
+					}
+				}
+				
 				Section {
 					NavigationLink(destination: ResetView()) {
-						Label(.localized("Reset"), systemImage: "trash")
+						_label(.localized("Reset"), "trash.fill", tint: SignerTheme.danger)
 					}
 				} footer: {
-					Text(.localized("Reset the applications sources, certificates, apps, and general contents."))
+					Text(.localized("Clear sources, certificates, apps and caches."))
 				}
 			}
 		}
@@ -110,44 +96,31 @@ struct SettingsView: View {
 // MARK: - View extension
 extension SettingsView {
 	@ViewBuilder
-	private func _feedback() -> some View {
+	private func _header() -> some View {
 		Section {
-			NavigationLink(destination: AboutView()) {
-				Label {
-					Text(verbatim: .localized("About %@", arguments: Bundle.main.name))
-				} icon: {
-					FRAppIconView(size: 23)
+			HStack(spacing: 14) {
+				FRAppIconView(size: 56)
+				VStack(alignment: .leading, spacing: 2) {
+					Text(verbatim: "Signer")
+						.font(.system(.title3, design: .rounded).weight(.bold))
+					Text(verbatim: "Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
 				}
 			}
-            
-			NavigationLink(destination: AcknowledgementsView()) {
-				Label(.localized("Acknowledgements"), systemImage: "doc.text")
-			}
-			Button(.localized("Submit Feedback"), systemImage: "safari") {
-				UIApplication.open(URL(string: "\(_githubUrl)/issues/new/choose")!)
-			}
-			Button(.localized("GitHub Repository"), systemImage: "safari") {
-				UIApplication.open(_githubUrl)
-			}
-		} footer: {
-			Text(.localized("If any issues occur within the app please report it via the GitHub repository. When submitting an issue, make sure to submit detailed information."))
+			.padding(.vertical, 4)
 		}
 	}
-    
-	@ViewBuilder
-	private func _directories() -> some View {
-		NBSection(.localized("Misc")) {
-			Button(.localized("Open Documents"), systemImage: "folder") {
-				UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!)
-			}
-			Button(.localized("Open Archives"), systemImage: "folder") {
-				UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!)
-			}
-			Button(.localized("Open Certificates"), systemImage: "folder") {
-				UIApplication.open(FileManager.default.certificates.toSharedDocumentsURL()!)
-			}
-		} footer: {
-			Text(.localized("All of the apps files are contained in the documents directory, here are some quick links to these."))
+	
+	private func _label(_ title: String, _ icon: String, tint: Color = SignerTheme.accent) -> some View {
+		Label {
+			Text(title).foregroundStyle(.primary)
+		} icon: {
+			Image(systemName: icon)
+				.font(.system(size: 13, weight: .semibold))
+				.foregroundStyle(.white)
+				.frame(width: 28, height: 28)
+				.background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint))
 		}
 	}
 }
