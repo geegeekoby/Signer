@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><title>Signer Web</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--fg:#111;--mut:#6b6b70;--acc:#0a84ff;--ok:#30a14e;--bad:#d1242f}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f2f2f7;--mut:#98989f}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);padding:env(safe-area-inset-top) 16px 40px}
+h1{font-size:28px;margin:20px 4px 4px}p.sub{color:var(--mut);margin:0 4px 16px}
+.card{background:var(--card);border-radius:14px;padding:16px;margin:12px 0}.card h2{font-size:17px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:12px;background:var(--acc);color:#fff;font-size:13px}.done .n{background:var(--ok)}
+input{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid #8884;background:transparent;color:inherit;margin:4px 0}
+button,.btn{display:block;width:100%;text-align:center;text-decoration:none;font:600 16px -apple-system,system-ui;padding:13px;border-radius:12px;border:0;background:var(--acc);color:#fff;margin-top:8px}
+button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{color:var(--mut);font-size:14px}.err{color:var(--bad);font-size:14px}.okc{color:var(--ok)}
+.hide{display:none}progress{width:100%}
+</style></head><body>
+<h1>Signer Web</h1><p class="sub">Sign an IPA with your Apple ID and install it from Safari.</p>
+
+<div id="gate" class="card"><h2>Owner passcode</h2>
+<input id="pc" type="password" autocomplete="current-password" placeholder="Passcode"><button id="pcb">Unlock</button><div id="pce" class="err"></div><noscript><div class="err">JavaScript is turned off, so this page can't work. Turn it on in Settings → Safari → Advanced.</div></noscript></div>
+
+<div id="app" class="hide">
+<div id="s1" class="card"><h2><span class="n">1</span>This iPhone</h2><div id="dev" class="mut"></div>
+<a class="btn" href="/api/udid">Install device-ID profile</a>
+<div class="mut">Safari downloads a profile. Open Settings → Profile Downloaded → Install. It only reads the UDID and installs nothing; you come back here after.</div></div>
+
+<div id="s2" class="card"><h2><span class="n">2</span>Apple ID</h2><div id="ai" class="mut"></div>
+<div id="af"><input id="aid" type="email" autocomplete="username" placeholder="Apple ID email"><input id="apw" type="password" autocomplete="current-password" placeholder="Password">
+<div id="tf" class="hide"><div class="mut" id="tfm"></div><input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code"><div id="phones"></div></div>
+<button id="ab">Sign in</button></div><button id="lo" class="sec hide">Sign out of Apple ID</button><div id="ae" class="err"></div>
+<div class="mut">Your password goes from this page to Apple through the Signer server and is never stored. Use a spare Apple ID if you can.</div></div>
+
+<div id="s3" class="card"><h2><span class="n">3</span>Sign &amp; install</h2>
+<input id="ipa" type="file" accept=".ipa,application/octet-stream"><div id="meta" class="mut"></div>
+<progress id="pr" class="hide" max="100" value="0"></progress><button id="sb" disabled>Upload &amp; sign</button>
+<div id="st" class="mut"></div><a id="inst" class="btn hide" href="#">Install</a><div id="se" class="err"></div></div>
+<button id="out" class="sec">Lock this page</button>
+</div>
+
+<script src="/app.js" defer onerror="document.getElementById('pce').textContent='The page script failed to load. Reload the page.'"></script>
+</body></html>
