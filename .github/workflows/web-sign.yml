@@ -35,7 +35,13 @@ jobs:
         with: { node-version: 24 }
       - name: Type-check web app
         working-directory: web
-        run: npm ci && npm run typecheck
+        run: |
+          npm ci && npm run typecheck && npm run build
+          test -s public/app.js
+          ! grep -q 'esm\.sh' public/app.js public/index.html
+          # Every <script> must be closed with a real </script> tag, otherwise the browser never runs it.
+          ! grep -qF '\/script' public/index.html
+          grep -q '<script src="/app.js"' public/index.html
       - name: Build zsign
         run: |
           sudo apt-get update -qq
