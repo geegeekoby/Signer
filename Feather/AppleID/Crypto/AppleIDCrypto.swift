@@ -54,7 +54,7 @@ enum AppleIDCrypto {
 				}
 			}
 		}
-		guard status == kCCSuccess else { throw AppleIDCryptoError.pbkdf2Failed }
+		guard status == Int32(kCCSuccess) else { throw AppleIDCryptoError.pbkdf2Failed }
 		return out
 	}
 
@@ -71,7 +71,7 @@ enum AppleIDCrypto {
 			&out, out.count,
 			&moved
 		)
-		guard status == kCCSuccess else { throw AppleIDCryptoError.aesFailed(status) }
+		guard status == Int32(kCCSuccess) else { throw AppleIDCryptoError.aesFailed(status) }
 		return Array(out.prefix(moved))
 	}
 

@@ -1,5 +1,6 @@
 // CI self-test for Signer's SRP / BigUInt code (built with swiftc on the macOS runner).
 import Foundation
+import CryptoKit
 
 func hexBytes(_ s: String) -> [UInt8] { BigUInt(hex: s)!.bytes() }
 func check(_ name: String, _ ok: Bool) { print((ok ? "PASS " : "FAIL ") + name); if !ok { exit(1) } }
@@ -15,6 +16,11 @@ let client = GSASRPClient(privateKey: Array(1...32).map { UInt8($0) })
 let proof = client.process(username: "test@example.com", derivedPassword: p, salt: salt, serverB: hexBytes("853ec6df3c028d48a0672a44e9066943a2f1bf078743de2490c52103903e66d035a8566c2ab953b704bfe2e3d678fde95fa933a0246c74e706b0cfa422c10e0cf20e9fcff068628d9ec05db3cf6cc3fb198a41f3b2474cd561c015b2f9b695ee5dff92bfb2891c869fd07f7b087c4f8d68f7b5f4ec7a2a86ad95720a0ca0d66ff6794b21fb0a1a0aba34c30e51d1640483b25917fd567c206623c79e765158277bdd0d8a6df8e44fcb99be2841feecd6e5314503262510005f5b50df1c3603543e690e48b18e4fcd1842b3e3acb2f33cb3098e9759b16a722fd06b1f3f7404912072ad759f0cd53ce4ef7a5fc3aac61a7e18554bc5aa27cf2fac00b0941de343"))!
 check("srp M1", AppleIDCrypto.hex(proof.M1) == "6ef081a7336d50c3650337d87a6e9d780fca535514764f836bf91047342c82e5")
 check("srp M2", AppleIDCrypto.hex(proof.expectedM2) == "33d5c80a89bb0bc88e65c9c2526b6b9e2308aaa0420b884c0fbb3c6c543d98ad")
+let key = AppleIDCrypto.randomBytes(32)
+let iv = AppleIDCrypto.randomBytes(16)
+let sealed = try! AES.GCM.seal(Data("hello".utf8), using: SymmetricKey(data: Data(key)), nonce: AES.GCM.Nonce(data: Data(iv)), authenticating: Data("XYZ".utf8))
+let et = Array("XYZ".utf8) + iv + Array(sealed.ciphertext) + Array(sealed.tag)
+check("app token gcm (16-byte nonce)", (try? AppleIDCrypto.decryptAppToken(et, sessionKey: key)) == Array("hello".utf8))
 print("all self-tests passed")
 
 extension String {
