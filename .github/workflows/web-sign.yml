@@ -1,0 +1,104 @@
+name: Web sign
+
+# Started only by the Signer web app (api/sign.ts) with a fine-grained token.
+# Inputs carry no secrets: the runner proves itself to the web app with HMAC(SIGNER_RUNNER_SECRET, job_id),
+# fetches the one-time job (IPA URL, dev key/cert/profile) over HTTPS, signs, and uploads to a one-time Blob path.
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Signer web job id
+        required: true
+      callback:
+        description: Signer web base URL (https)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-sign-${{ inputs.job_id }}
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check inputs
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          CALLBACK: ${{ inputs.callback }}
+        run: |
+          [[ "$JOB_ID" =~ ^[0-9a-f]{32}$ ]] || { echo "bad job id"; exit 1; }
+          [[ "$CALLBACK" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "bad callback"; exit 1; }
+
+      - name: Build zsign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev libminizip-dev zlib1g-dev g++ make zip unzip >/dev/null
+          git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
+          make -C /tmp/zsign/build/linux -j"$(nproc)" >/dev/null
+          ZS=$(find /tmp/zsign -type f -name zsign -perm -u+x | head -1)
+          sudo cp "$ZS" /usr/local/bin/zsign
+          zsign -v || true
+
+      - name: Fetch job
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          CALLBACK: ${{ inputs.callback }}
+          RUNNER_SECRET: ${{ secrets.SIGNER_RUNNER_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          TOKEN=$(printf 'job:%s' "$JOB_ID" | openssl dgst -sha256 -hmac "$RUNNER_SECRET" -r | cut -d' ' -f1)
+          echo "::add-mask::$TOKEN"
+          echo "TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/job"
+          curl -fsS -H "Authorization: Bearer $TOKEN" "$CALLBACK/api/job?id=$JOB_ID" -o "$RUNNER_TEMP/job/spec.json"
+          cd "$RUNNER_TEMP/job"
+          UT=$(jq -r .uploadToken spec.json); echo "::add-mask::$UT"
+          jq -r .keyPem spec.json > key.pem
+          jq -r .certPem spec.json > cert.pem
+          jq -r .profile spec.json | base64 -d > profile.mobileprovision
+          curl -fsSL "$(jq -r .ipaUrl spec.json)" -o in.ipa
+          ls -la
+
+      - name: Sign
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/job"
+          mkdir app && unzip -q in.ipa -d app
+          if [ "$(jq -r .strip spec.json)" = "true" ]; then
+            rm -rf app/Payload/*.app/PlugIns app/Payload/*.app/Extensions app/Payload/*.app/Watch app/Payload/*.app/com.apple.WatchPlaceholder
+          fi
+          zsign -k key.pem -c cert.pem -m profile.mobileprovision -b "$(jq -r .bundleId spec.json)" -z 6 -o out.ipa app/Payload/*.app
+          ls -la out.ipa
+
+      - name: Upload signed IPA
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/job"
+          npm init -y >/dev/null && npm i --silent @vercel/blob@2.9.0 >/dev/null
+          cat > up.mjs <<'EOF'
+          import { put } from "@vercel/blob/client";
+          import { readFileSync } from "node:fs";
+          const s = JSON.parse(readFileSync("spec.json", "utf8"));
+          const b = await put(s.pathname, readFileSync("out.ipa"), { access: "public", token: s.uploadToken, multipart: true, contentType: "application/octet-stream" });
+          console.log(b.url);
+          EOF
+          URL=$(node up.mjs | tail -1)
+          RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+            -d "$(jq -n --arg url "$URL" --arg run "$RUN" '{url:$url, runUrl:$run}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
+
+      - name: Report failure
+        if: failure()
+        run: |
+          [ -n "${TOKEN:-}" ] || exit 0
+          RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+            -d "$(jq -n --arg run "$RUN" '{error:"Signing failed on GitHub Actions — see the run log", runUrl:$run}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}" || true
+
+      - name: Wipe
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/job"

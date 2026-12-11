@@ -1,0 +1,28 @@
+{
+  "name": "signer-web",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@vercel/blob": "^2.9.0",
+    "@vercel/functions": "^4.0.0",
+    "node-forge": "^1.4.4",
+    "plist": "^5.1.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/node-forge": "^1.3.14",
+    "@types/plist": "^3.0.5",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  }
+}
