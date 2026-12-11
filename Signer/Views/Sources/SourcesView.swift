@@ -82,6 +82,7 @@ struct SourcesView: View {
 						Button(.localized("Add Source")) { _isAddingPresenting = true }
 							.buttonStyle(SignerPillButtonStyle())
 					}
+				}
 			}
 			.toolbar {
 				NBToolbarButton(

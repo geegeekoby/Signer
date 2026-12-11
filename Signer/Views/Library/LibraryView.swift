@@ -143,6 +143,7 @@ struct LibraryView: View {
 								.background(Capsule().fill(SignerTheme.accentGradient))
 						}
 					}
+				}
 			}
 			.toolbar {
 				ToolbarItem(placement: .topBarLeading) {
