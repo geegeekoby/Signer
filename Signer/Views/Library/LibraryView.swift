@@ -136,8 +136,12 @@ struct LibraryView: View {
 							_importActions()
 						} label: {
 							Label(.localized("Import"), systemImage: "plus")
+								.font(.system(.subheadline, design: .rounded).weight(.semibold))
+								.padding(.horizontal, 16)
+								.padding(.vertical, 10)
+								.foregroundStyle(Color.white)
+								.background(Capsule().fill(SignerTheme.accentGradient))
 						}
-						.buttonStyle(SignerPillButtonStyle())
 					}
 			}
 			.toolbar {
