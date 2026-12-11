@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><title>Signer Web</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--fg:#111;--mut:#6b6b70;--acc:#0a84ff;--ok:#30a14e;--bad:#d1242f}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f2f2f7;--mut:#98989f}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);padding:env(safe-area-inset-top) 16px 40px}
+h1{font-size:28px;margin:20px 4px 4px}p.sub{color:var(--mut);margin:0 4px 16px}
+.card{background:var(--card);border-radius:14px;padding:16px;margin:12px 0}.card h2{font-size:17px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:12px;background:var(--acc);color:#fff;font-size:13px}.done .n{background:var(--ok)}
+input{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid #8884;background:transparent;color:inherit;margin:4px 0}
+button,.btn{display:block;width:100%;text-align:center;text-decoration:none;font:600 16px -apple-system,system-ui;padding:13px;border-radius:12px;border:0;background:var(--acc);color:#fff;margin-top:8px}
+button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{color:var(--mut);font-size:14px}.err{color:var(--bad);font-size:14px}.okc{color:var(--ok)}
+.hide{display:none}progress{width:100%}
+</style></head><body>
+<h1>Signer Web</h1><p class="sub">Sign an IPA with your Apple ID and install it from Safari.</p>
+
+<div id="gate" class="card hide"><h2>Owner passcode</h2>
+<input id="pc" type="password" autocomplete="current-password" placeholder="Passcode"><button id="pcb">Unlock</button><div id="pce" class="err"></div></div>
+
+<div id="app" class="hide">
+<div id="s1" class="card"><h2><span class="n">1</span>This iPhone</h2><div id="dev" class="mut"></div>
+<a class="btn" href="/api/udid">Install device-ID profile</a>
+<div class="mut">Safari downloads a profile. Open Settings → Profile Downloaded → Install. It only reads the UDID and installs nothing; you come back here after.</div></div>
+
+<div id="s2" class="card"><h2><span class="n">2</span>Apple ID</h2><div id="ai" class="mut"></div>
+<div id="af"><input id="aid" type="email" autocomplete="username" placeholder="Apple ID email"><input id="apw" type="password" autocomplete="current-password" placeholder="Password">
+<div id="tf" class="hide"><div class="mut" id="tfm"></div><input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code"><div id="phones"></div></div>
+<button id="ab">Sign in</button></div><button id="lo" class="sec hide">Sign out of Apple ID</button><div id="ae" class="err"></div>
+<div class="mut">Your password goes from this page to Apple through the Signer server and is never stored. Use a spare Apple ID if you can.</div></div>
+
+<div id="s3" class="card"><h2><span class="n">3</span>Sign &amp; install</h2>
+<input id="ipa" type="file" accept=".ipa,application/octet-stream"><div id="meta" class="mut"></div>
+<progress id="pr" class="hide" max="100" value="0"></progress><button id="sb" disabled>Upload &amp; sign</button>
+<div id="st" class="mut"></div><a id="inst" class="btn hide" href="#">Install</a><div id="se" class="err"></div></div>
+<button id="out" class="sec">Lock this page</button>
+</div>
+<script type="module">
+import { upload } from "https://esm.sh/@vercel/blob@2.9.0/client";
+const $ = (id) => document.getElementById(id);
+const api = async (path, opts = {}) => { const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts }); const j = await r.json().catch(() => ({})); if (!r.ok && !j.needs2fa) throw new Error(j.error || ("HTTP " + r.status)); return j; };
+let S = {}, meta = null, pending2fa = false;
+
+async function refresh() {
+  S = await api("/api/session");
+  $("gate").classList.toggle("hide", S.owner); $("app").classList.toggle("hide", !S.owner);
+  if (!S.owner) return;
+  $("dev").textContent = S.device ? "UDID " + S.device.udid + " (" + (S.device.product || "") + ", iOS " + (S.device.version || "") + ")" : "Not registered yet.";
+  $("s1").classList.toggle("done", !!S.device);
+  $("ai").textContent = S.apple ? "Signed in as " + S.apple.appleID + " · " + S.apple.team + (S.apple.free ? " (free account: 7-day apps)" : "") : "";
+  $("s2").classList.toggle("done", !!S.apple); $("af").classList.toggle("hide", !!S.apple); $("lo").classList.toggle("hide", !S.apple);
+  if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: GITHUB_DISPATCH_TOKEN is missing in Vercel.";
+  $("sb").disabled = !(S.device && S.apple && meta);
+}
+$("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; refresh(); } catch (e) { $("pce").textContent = e.message; } };
+$("out").onclick = async () => { await api("/api/session", { method: "DELETE" }); location.reload(); };
+$("lo").onclick = async () => { await api("/api/apple", { method: "POST", body: JSON.stringify({ action: "logout" }) }); refresh(); };
+$("ab").onclick = async () => {
+  $("ae").textContent = ""; $("ab").disabled = true;
+  try {
+    const body = { appleId: $("aid").value, password: $("apw").value };
+    if (pending2fa) body.code = $("code").value;
+    const j = await api("/api/apple", { method: "POST", body: JSON.stringify(body) });
+    if (j.needs2fa) {
+      pending2fa = true; $("tf").classList.remove("hide"); $("ab").textContent = "Verify code";
+      $("tfm").textContent = j.method === "sms" ? "Enter the code Apple texted you." : "Enter the code shown on your trusted Apple device.";
+      $("phones").innerHTML = ""; for (const p of j.phones || []) { const b = document.createElement("button"); b.className = "sec"; b.textContent = "Text code to " + p.numberWithDialCode;
+        b.onclick = async () => { try { await api("/api/apple", { method: "POST", body: JSON.stringify({ action: "sms", phoneId: p.id }) }); $("tfm").textContent = "Enter the code Apple texted you."; } catch (e) { $("ae").textContent = e.message; } }; $("phones").append(b); }
+    } else { pending2fa = false; $("apw").value = ""; $("code").value = ""; $("tf").classList.add("hide"); $("ab").textContent = "Sign in"; refresh(); }
+  } catch (e) { $("ae").textContent = e.message; } finally { $("ab").disabled = false; }
+};
+
+// --- Read Payload/*.app/Info.plist from the IPA locally (zip central directory + inflate + XML/binary plist).
+async function readInfo(file) {
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 65557)).arrayBuffer());
+  let eocd = -1; for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("Not a zip/IPA");
+  let cdSize = tail.getUint32(eocd + 12, true), cdOff = tail.getUint32(eocd + 16, true);
+  if (cdOff === 0xffffffff) { // zip64
+    const loc = eocd - 20; const z64 = Number(tail.getBigUint64(loc + 8, true));
+    const r = new DataView(await file.slice(z64, z64 + 56).arrayBuffer()); cdSize = Number(r.getBigUint64(40, true)); cdOff = Number(r.getBigUint64(48, true));
+  }
+  const cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer()); const dec = new TextDecoder();
+  for (let p = 0; p < cd.byteLength && cd.getUint32(p, true) === 0x02014b50;) {
+    const method = cd.getUint16(p + 10, true), csize = cd.getUint32(p + 20, true), nl = cd.getUint16(p + 28, true), xl = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true);
+    let off = cd.getUint32(p + 42, true); const name = dec.decode(new Uint8Array(cd.buffer, p + 46, nl));
+    if (/^Payload\/[^/]+\.app\/Info\.plist$/.test(name)) {
+      const lh = new DataView(await file.slice(off, off + 30).arrayBuffer()); const start = off + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+      let data = await file.slice(start, start + csize).arrayBuffer();
+      if (method === 8) data = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+      return parsePlist(new Uint8Array(data));
+    }
+    p += 46 + nl + xl + cl;
+  }
+  throw new Error("No app Info.plist found in this IPA");
+}
+function parsePlist(u) {
+  const head = new TextDecoder().decode(u.slice(0, 8));
+  if (head !== "bplist00") { const doc = new DOMParser().parseFromString(new TextDecoder().decode(u), "text/xml"); const walk = (n) => { switch (n.tagName) {
+    case "dict": { const o = {}; const c = [...n.children]; for (let i = 0; i < c.length; i += 2) o[c[i].textContent] = walk(c[i + 1]); return o; }
+    case "array": return [...n.children].map(walk); case "integer": case "real": return Number(n.textContent); case "true": return true; case "false": return false; default: return n.textContent; } };
+    return walk(doc.querySelector("plist > *")); }
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength); const t = u.length - 32;
+  const os = u[t + 6], rs = u[t + 7], num = Number(dv.getBigUint64(t + 8)), top = Number(dv.getBigUint64(t + 16)), ot = Number(dv.getBigUint64(t + 24));
+  const rd = (o, n) => { let v = 0; for (let i = 0; i < n; i++) v = v * 256 + u[o + i]; return v; };
+  const off = (i) => rd(ot + i * os, os);
+  const obj = (i) => { let o = off(i); const m = u[o], hi = m >> 4; let lo = m & 15, s = o + 1;
+    const len = () => { if (lo !== 15) return lo; const b = u[s]; const n = 1 << (b & 15); const v = rd(s + 1, n); s += 1 + n; return v; };
+    switch (hi) { case 0: return lo === 9; case 1: return rd(s, 1 << lo); case 5: { const n = len(); return new TextDecoder().decode(u.slice(s, s + n)); }
+      case 6: { const n = len(); let r = ""; for (let k = 0; k < n; k++) r += String.fromCharCode(rd(s + 2 * k, 2)); return r; }
+      case 10: { const n = len(); return Array.from({ length: n }, (_, k) => obj(rd(s + k * rs, rs))); }
+      case 13: { const n = len(); const r = {}; for (let k = 0; k < n; k++) r[obj(rd(s + k * rs, rs))] = obj(rd(s + (n + k) * rs, rs)); return r; }
+      default: return null; } };
+  return obj(top);
+}
+$("ipa").onchange = async () => {
+  meta = null; $("meta").textContent = ""; $("se").textContent = ""; const f = $("ipa").files[0]; if (!f) return refresh();
+  try { const i = await readInfo(f); meta = { bundleId: i.CFBundleIdentifier, name: i.CFBundleDisplayName || i.CFBundleName || "App", version: i.CFBundleVersion || i.CFBundleShortVersionString || "1.0" };
+    $("meta").textContent = meta.name + " · " + meta.bundleId + " · " + meta.version + " · " + (f.size / 1048576).toFixed(1) + " MB"; } catch (e) { $("se").textContent = e.message; }
+  refresh();
+};
+$("sb").onclick = async () => {
+  const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
+  try {
+    $("st").textContent = "Uploading…";
+    const b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage });
+    $("st").textContent = "Creating certificate and profile with Apple…";
+    const j = await api("/api/sign", { method: "POST", body: JSON.stringify({ ipaUrl: b.url, ...meta }) });
+    $("st").textContent = "Signing on GitHub Actions (about 1–2 minutes)…";
+    for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 4000)); const s = await api("/api/sign?id=" + j.id);
+      if (s.status === "done") { $("st").textContent = "Signed as " + s.bundleId + ". Tap Install, then check your home screen."; $("inst").href = s.installUrl; $("inst").classList.remove("hide"); return; }
+      if (s.status === "failed") throw new Error(s.error || "Signing failed");
+      $("st").textContent = s.status === "signing" ? "Signing…" : "Waiting for a GitHub runner…"; }
+    throw new Error("Timed out waiting for the signer");
+  } catch (e) { $("se").textContent = e.message; } finally { $("sb").disabled = false; $("pr").classList.add("hide"); }
+};
+refresh();
+<\/script></body></html>
