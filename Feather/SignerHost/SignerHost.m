@@ -1,0 +1,242 @@
+//
+//  Signer (GPL-3.0-or-later).
+//  Signer's in-process app host. Written for Signer; the general technique (turn an app's
+//  executable into a loadable image, sign it with the host's team, dlopen it and call its
+//  entry point) was pioneered by LiveContainer (https://github.com/LiveContainer/LiveContainer,
+//  AGPL-3.0). No LiveContainer source is included; see the Acknowledgements screen.
+//
+
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <libgen.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <mach-o/loader.h>
+#include <mach-o/fat.h>
+#include <mach-o/dyld.h>
+#include <libkern/OSByteOrder.h>
+#import "SignerHost.h"
+
+static NSString *const kSignerHostPendingLaunch = @"SignerHost.pendingLaunch";
+static NSString *const kSignerHostLastError = @"SignerHost.lastError";
+static NSBundle *gSignerGuestBundle = nil;
+
+// MARK: - Mach-O patching
+
+static uint32_t sh_round8(uint32_t v) { return (v + 7) & ~7u; }
+
+static int sh_patch_slice(struct mach_header_64 *header, size_t sliceSize, const char *path) {
+	if (header->magic != MH_MAGIC_64) return -10;
+	if (header->filetype == MH_DYLIB) return 0;
+	if (header->filetype != MH_EXECUTE) return -11;
+
+	uint8_t *cmdsStart = (uint8_t *)header + sizeof(struct mach_header_64);
+	if (sizeof(struct mach_header_64) + header->sizeofcmds > sliceSize) return -12;
+
+	header->filetype = MH_DYLIB;
+	header->flags |= MH_NO_REEXPORTED_DYLIBS;
+	header->flags &= ~MH_PIE;
+
+	struct load_command *lc = (struct load_command *)cmdsStart;
+	uint64_t textOffset = 0;
+	bool hasIdDylib = false;
+	bool hasCodeSig = false;
+	struct dylinker_command *dylinker = NULL;
+	for (uint32_t i = 0; i < header->ncmds; i++) {
+		if (lc->cmd == LC_SEGMENT_64) {
+			struct segment_command_64 *seg = (struct segment_command_64 *)lc;
+			if (i == 0 && seg->vmaddr == 0 && strcmp(seg->segname, "__PAGEZERO") == 0) {
+				// Map a single page instead of 4 GB so the image fits next to the host.
+				seg->vmaddr = 0x100000000ULL - 0x4000;
+				seg->vmsize = 0x4000;
+			}
+			if (strcmp(seg->segname, "__TEXT") == 0) {
+				struct section_64 *sect = (struct section_64 *)((uint8_t *)seg + sizeof(struct segment_command_64));
+				for (uint32_t j = 0; j < seg->nsects; j++) {
+					if (strcmp(sect[j].sectname, "__text") == 0) textOffset = sect[j].offset;
+				}
+			}
+		} else if (lc->cmd == LC_ID_DYLIB) {
+			hasIdDylib = true;
+		} else if (lc->cmd == LC_CODE_SIGNATURE) {
+			hasCodeSig = true;
+		} else if (lc->cmd == LC_LOAD_DYLINKER) {
+			dylinker = (struct dylinker_command *)lc;
+		}
+		lc = (struct load_command *)((uint8_t *)lc + lc->cmdsize);
+	}
+	if (hasIdDylib) return 0;
+
+	const char *name = basename((char *)path);
+	uint32_t cmdsize = (uint32_t)sizeof(struct dylib_command) + sh_round8((uint32_t)strlen(name) + 1);
+	int64_t freeSpace = (int64_t)textOffset - (int64_t)(sizeof(struct mach_header_64) + header->sizeofcmds);
+	if (!hasCodeSig) freeSpace -= 0x10; // leave room for the signer to add LC_CODE_SIGNATURE
+
+	if (textOffset > 0 && freeSpace >= cmdsize) {
+		memmove(cmdsStart + cmdsize, cmdsStart, header->sizeofcmds);
+		struct dylib_command *dc = (struct dylib_command *)cmdsStart;
+		memset(dc, 0, cmdsize);
+		dc->cmd = LC_ID_DYLIB;
+		dc->cmdsize = cmdsize;
+		dc->dylib.name.offset = sizeof(struct dylib_command);
+		dc->dylib.timestamp = 2;
+		dc->dylib.current_version = 0x10000;
+		dc->dylib.compatibility_version = 0x10000;
+		memcpy((uint8_t *)dc + sizeof(struct dylib_command), name, strlen(name));
+		header->ncmds += 1;
+		header->sizeofcmds += cmdsize;
+		return 0;
+	}
+	if (dylinker && dylinker->cmdsize >= sizeof(struct dylib_command) + 8) {
+		// Reuse LC_LOAD_DYLINKER's slot (a dylib doesn't need it) for a short LC_ID_DYLIB.
+		uint32_t size = dylinker->cmdsize;
+		struct dylib_command *dc = (struct dylib_command *)dylinker;
+		memset(dc, 0, size);
+		dc->cmd = LC_ID_DYLIB;
+		dc->cmdsize = size;
+		dc->dylib.name.offset = sizeof(struct dylib_command);
+		dc->dylib.timestamp = 2;
+		dc->dylib.current_version = 0x10000;
+		dc->dylib.compatibility_version = 0x10000;
+		memcpy((uint8_t *)dc + sizeof(struct dylib_command), "app", 3);
+		return 0;
+	}
+	return -13;
+}
+
+int SignerHostPatchExecutable(const char *path) {
+	int fd = open(path, O_RDWR);
+	if (fd < 0) return -1;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(struct mach_header_64)) { close(fd); return -2; }
+	void *map = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (map == MAP_FAILED) return -3;
+
+	int result = -4;
+	uint32_t magic = *(uint32_t *)map;
+	if (magic == FAT_CIGAM || magic == FAT_MAGIC) {
+		struct fat_header *fh = (struct fat_header *)map;
+		uint32_t n = OSSwapBigToHostInt32(fh->nfat_arch);
+		struct fat_arch *archs = (struct fat_arch *)((uint8_t *)map + sizeof(struct fat_header));
+		result = -5;
+		for (uint32_t i = 0; i < n; i++) {
+			if ((cpu_type_t)OSSwapBigToHostInt32((uint32_t)archs[i].cputype) != CPU_TYPE_ARM64) continue;
+			uint32_t off = OSSwapBigToHostInt32(archs[i].offset);
+			uint32_t size = OSSwapBigToHostInt32(archs[i].size);
+			if ((off_t)off + size > st.st_size) continue;
+			result = sh_patch_slice((struct mach_header_64 *)((uint8_t *)map + off), size, path);
+			if (result != 0) break;
+		}
+	} else if (magic == MH_MAGIC_64) {
+		result = sh_patch_slice((struct mach_header_64 *)map, (size_t)st.st_size, path);
+	}
+	msync(map, (size_t)st.st_size, MS_SYNC);
+	munmap(map, (size_t)st.st_size);
+	return result;
+}
+
+// MARK: - Relaunch
+
+void SignerHostRelaunch(void) {
+	Class ws = NSClassFromString(@"LSApplicationWorkspace");
+	SEL defSel = NSSelectorFromString(@"defaultWorkspace");
+	SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
+	NSString *bid = NSBundle.mainBundle.bundleIdentifier;
+	if (ws && [ws respondsToSelector:defSel] && bid) {
+		id workspace = ((id (*)(id, SEL))objc_msgSend)(ws, defSel);
+		if ([workspace respondsToSelector:openSel]) {
+			((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bid);
+			((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bid);
+		}
+	}
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		exit(0);
+	});
+}
+
+// MARK: - Bootstrap (runs before Signer's own main)
+
+static id sh_mainBundle(id self, SEL _cmd) { return gSignerGuestBundle; }
+
+static void sh_fail(NSString *message) {
+	NSLog(@"[SignerHost] %@", message);
+	[NSUserDefaults.standardUserDefaults setObject:message forKey:kSignerHostLastError];
+}
+
+static const struct mach_header_64 *sh_find_image(const char *realExec) {
+	for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+		const char *name = _dyld_get_image_name(i);
+		if (!name) continue;
+		char resolved[PATH_MAX];
+		const char *cmp = realpath(name, resolved) ? resolved : name;
+		if (strcmp(cmp, realExec) == 0) return (const struct mach_header_64 *)_dyld_get_image_header(i);
+	}
+	return NULL;
+}
+
+__attribute__((constructor))
+static void SignerHostBootstrap(int argc, char **argv, char **envp) {
+	@autoreleasepool {
+		NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+		NSDictionary *launch = [defaults dictionaryForKey:kSignerHostPendingLaunch];
+		if (![launch isKindOfClass:NSDictionary.class]) return;
+		// One shot: never loop into a crashing app.
+		[defaults removeObjectForKey:kSignerHostPendingLaunch];
+		[defaults synchronize];
+
+		NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+		NSString *bundleRel = launch[@"bundle"];
+		NSString *dataRel = launch[@"data"];
+		if (![bundleRel isKindOfClass:NSString.class] || ![dataRel isKindOfClass:NSString.class]) { sh_fail(@"Invalid launch request."); return; }
+		NSString *bundlePath = [docs stringByAppendingPathComponent:bundleRel];
+		NSString *dataPath = [docs stringByAppendingPathComponent:dataRel];
+
+		NSBundle *guest = [NSBundle bundleWithPath:bundlePath];
+		NSString *exec = guest.executablePath;
+		if (!guest || !exec) { sh_fail(@"The app's bundle or executable could not be found."); return; }
+
+		NSFileManager *fm = NSFileManager.defaultManager;
+		for (NSString *dir in @[@"Documents", @"Library/Caches", @"Library/Preferences", @"Library/Application Support", @"tmp"]) {
+			[fm createDirectoryAtPath:[dataPath stringByAppendingPathComponent:dir] withIntermediateDirectories:YES attributes:nil error:nil];
+		}
+
+		char realExec[PATH_MAX];
+		if (!realpath(exec.fileSystemRepresentation, realExec)) strlcpy(realExec, exec.fileSystemRepresentation, sizeof(realExec));
+
+		void *handle = dlopen(realExec, RTLD_LAZY | RTLD_GLOBAL);
+		if (!handle) {
+			const char *err = dlerror();
+			{ sh_fail([NSString stringWithFormat:@"Couldn't load the app: %s", err ? err : "unknown error"]); return; }
+		}
+		const struct mach_header_64 *header = sh_find_image(realExec);
+		if (!header) { sh_fail(@"Loaded the app but couldn't find its image."); return; }
+
+		uint64_t entryoff = 0;
+		const struct load_command *lc = (const struct load_command *)((const uint8_t *)header + sizeof(struct mach_header_64));
+		for (uint32_t i = 0; i < header->ncmds; i++) {
+			if (lc->cmd == LC_MAIN) entryoff = ((const struct entry_point_command *)lc)->entryoff;
+			lc = (const struct load_command *)((const uint8_t *)lc + lc->cmdsize);
+		}
+		if (!entryoff) { sh_fail(@"The app has no entry point."); return; }
+
+		// Point the process at the app: its own home folder and its bundle as the main bundle.
+		setenv("HOME", dataPath.fileSystemRepresentation, 1);
+		setenv("CFFIXED_USER_HOME", dataPath.fileSystemRepresentation, 1);
+		setenv("TMPDIR", [[dataPath stringByAppendingPathComponent:@"tmp"] stringByAppendingString:@"/"].fileSystemRepresentation, 1);
+		gSignerGuestBundle = guest;
+		Method mb = class_getClassMethod(NSBundle.class, @selector(mainBundle));
+		method_setImplementation(mb, (IMP)sh_mainBundle);
+		[defaults removeObjectForKey:kSignerHostLastError];
+
+		int (*appMain)(int, char **) = (int (*)(int, char **))((const uint8_t *)header + entryoff);
+		exit(appMain(argc, argv));
+	}
+}
