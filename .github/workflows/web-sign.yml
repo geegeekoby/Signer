@@ -4,6 +4,11 @@ name: Web sign
 # Inputs carry no secrets: the runner proves itself to the web app with HMAC(SIGNER_RUNNER_SECRET, job_id),
 # fetches the one-time job (IPA URL, dev key/cert/profile) over HTTPS, signs, and uploads to a one-time Blob path.
 on:
+  push:
+    branches: ['feature/web-signer']
+    paths: ['web/**', '.github/workflows/web-sign.yml']
+  pull_request:
+    paths: ['web/**', '.github/workflows/web-sign.yml']
   workflow_dispatch:
     inputs:
       job_id:
@@ -17,10 +22,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: web-sign-${{ inputs.job_id }}
+  group: web-sign-${{ inputs.job_id || github.ref }}
 
 jobs:
+  # CI for pushes/PRs: type-check the web app and make sure zsign still builds.
+  check:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Type-check web app
+        working-directory: web
+        run: npm ci && npm run typecheck
+      - name: Build zsign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev libminizip-dev zlib1g-dev g++ make >/dev/null
+          git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
+          make -C /tmp/zsign/build/linux -j"$(nproc)" >/dev/null
+          ZS=$(find /tmp/zsign -type f -name zsign -perm -u+x | head -1)
+          test -n "$ZS" && "$ZS" -v || "$ZS" -h | head -5
+
   sign:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
