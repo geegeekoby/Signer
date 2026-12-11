@@ -2,8 +2,10 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -40,6 +42,15 @@ jobs:
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Version: $V"
+
+      - name: Self-test Apple ID crypto (SRP / BigUInt)
+        run: |
+          swiftc -O -o /tmp/signer-selftest \
+            Feather/AppleID/Crypto/BigUInt.swift \
+            Feather/AppleID/Crypto/AppleIDCrypto.swift \
+            Feather/AppleID/Crypto/GSASRPClient.swift \
+            scripts/selftest/main.swift
+          /tmp/signer-selftest
 
       - name: Build (unsigned)
         run: make iphoneos

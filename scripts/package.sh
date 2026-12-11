@@ -9,6 +9,7 @@ cd "$ROOT"
 SRC_APP="_build/Payload/Feather.app"
 [ -d "$SRC_APP" ] || { echo "missing $SRC_APP (run make iphoneos first)"; exit 1; }
 ENT="Feather/Supporting Files/Feather.entitlements"
+DEB_ENT="packaging/Signer-deb.entitlements"
 
 OUT="$ROOT/packages"
 STAGE="$ROOT/_stage"
@@ -25,9 +26,9 @@ codesign --force --sign - --timestamp=none "$STAGE/ipa/Payload/Signer.app"
 DEB="$STAGE/deb"
 mkdir -p "$DEB/DEBIAN" "$DEB/var/jb/Applications" "$DEB/var/jb/usr/share/signer"
 ditto "$STAGE/ipa/Payload/Signer.app" "$DEB/var/jb/Applications/Signer.app"
-cp "$ENT" "$DEB/var/jb/usr/share/signer/Signer.entitlements"
+cp "$DEB_ENT" "$DEB/var/jb/usr/share/signer/Signer.entitlements"
 # Ad-hoc sign with the entitlements so it is usable even where ldid is missing on device.
-codesign --force --sign - --timestamp=none --entitlements "$ENT" "$DEB/var/jb/Applications/Signer.app"
+codesign --force --sign - --timestamp=none --entitlements "$DEB_ENT" "$DEB/var/jb/Applications/Signer.app"
 SIZE=$(du -sk "$DEB/var" | cut -f1)
 sed -e "s/@VERSION@/$VERSION/" -e "s/@SIZE@/$SIZE/" packaging/debian/control > "$DEB/DEBIAN/control"
 for s in postinst prerm; do

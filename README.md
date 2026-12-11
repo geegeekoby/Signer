@@ -32,3 +32,10 @@ Outputs land in `packages/`:
 - `Signer.ipa`: `Payload/Signer.app`, ad-hoc signed; sign it with your own certificate to sideload.
 - `com.geegeekoby.signer_<version>_iphoneos-arm64.deb`: installs to `/var/jb/Applications/Signer.app`;
   postinst re-signs with `ldid` (if present) and runs `uicache -p`; prerm runs `uicache -u`.
+
+## Apple ID signing and Signer Apps
+See [docs/APPLE_ID_AND_SIGNER_APPS.md](docs/APPLE_ID_AND_SIGNER_APPS.md).
+
+## Credits and licences
+Signer is GPL-3.0. It builds on Feather (GPL-3.0), ports Apple ID / anisette protocol logic from Impactor (MIT / MPL-2.0),
+and its in-process app host is inspired by LiveContainer (AGPL-3.0, no code copied). Details: [docs/licences](docs/licences/README.md).

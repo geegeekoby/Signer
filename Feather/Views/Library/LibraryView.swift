@@ -16,6 +16,7 @@ struct LibraryView: View {
 	
 	@State private var _selectedInfoAppPresenting: AnyApp?
 	@State private var _selectedSigningAppPresenting: AnyApp?
+	@ObservedObject private var _actionPresenter = SignerActionPresenter.shared
 	@State private var _selectedInstallAppPresenting: AnyApp?
 	@State private var _isImportingPresenting = false
 	@State private var _isDownloadingPresenting = false
@@ -238,6 +239,12 @@ struct LibraryView: View {
 						_ = downloadManager.startDownload(from: url, id: "FeatherManualDownload_\(UUID().uuidString)")
 					}
 				}
+			}
+			.sheet(item: $_actionPresenter.appleIDApp) { app in
+				AppleIDSignSheet(app: app.base)
+			}
+			.sheet(item: $_actionPresenter.runApp) { app in
+				RunInSignerSheet(app: app.base)
 			}
 			.onReceive(NotificationCenter.default.publisher(for: Notification.Name("Feather.installApp"))) { _ in
 				if let latest = _signedApps.first {

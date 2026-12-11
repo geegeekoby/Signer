@@ -68,6 +68,12 @@ struct SettingsView: View {
 					NavigationLink(destination: CertificatesView()) {
 						Label(.localized("Certificates"), systemImage: "checkmark.seal")
 					}
+					NavigationLink(destination: AppleIDView()) {
+						Label(.localized("Apple ID"), systemImage: "person.crop.circle")
+					}
+					NavigationLink(destination: SignerAppsView()) {
+						Label(.localized("Signer Apps"), systemImage: "square.stack.3d.up")
+					}
                  
 				} footer: {
 					Text(.localized("Add and manage certificates used for signing applications."))
@@ -114,6 +120,9 @@ extension SettingsView {
 				}
 			}
             
+			NavigationLink(destination: AcknowledgementsView()) {
+				Label(.localized("Acknowledgements"), systemImage: "doc.text")
+			}
 			Button(.localized("Submit Feedback"), systemImage: "safari") {
 				UIApplication.open(URL(string: "\(_githubUrl)/issues/new/choose")!)
 			}

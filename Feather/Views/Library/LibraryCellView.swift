@@ -204,6 +204,13 @@ extension LibraryCellView {
 				selectedSigningAppPresenting = AnyApp(base: app)
 			}
 		}
+		
+		Button(.localized("Sign & Install with Apple ID"), systemImage: "person.crop.circle.badge.checkmark") {
+			SignerActionPresenter.shared.appleIDApp = AnyApp(base: app)
+		}
+		Button(.localized("Run in Signer"), systemImage: "play.rectangle") {
+			SignerActionPresenter.shared.runApp = AnyApp(base: app)
+		}
 	}
 	
 	@ViewBuilder
