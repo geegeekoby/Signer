@@ -6,9 +6,9 @@ VERSION="${1:?version required}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-SRC_APP="_build/Payload/Feather.app"
+SRC_APP="_build/Payload/Signer.app"
 [ -d "$SRC_APP" ] || { echo "missing $SRC_APP (run make iphoneos first)"; exit 1; }
-ENT="Feather/Supporting Files/Feather.entitlements"
+ENT="Signer/Supporting Files/Signer.entitlements"
 DEB_ENT="packaging/Signer-deb.entitlements"
 
 OUT="$ROOT/packages"

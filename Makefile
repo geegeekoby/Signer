@@ -1,5 +1,5 @@
-NAME := Feather
-SCHEME := Feather
+NAME := Signer
+SCHEME := Signer
 PLATFORMS := iphoneos maccatalyst
 
 TMP := $(TMPDIR)/$(NAME)
@@ -33,7 +33,7 @@ $(PLATFORMS): deps
 		DEST="generic/platform=macOS,variant=Mac Catalyst"; \
 	fi; \
 	xcodebuild \
-		-project Feather.xcodeproj \
+		-project Signer.xcodeproj \
 		-scheme $(SCHEME) \
 		-configuration Release \
 		-destination "$$DEST" \
@@ -43,19 +43,19 @@ $(PLATFORMS): deps
 		ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO
 
 	mkdir -p _build/Payload
-	cp -R _build/Applications/*.app _build/Payload/Feather.app
-	chmod -R 0755 _build/Payload/Feather.app
+	cp -R _build/Applications/*.app _build/Payload/Signer.app
+	chmod -R 0755 _build/Payload/Signer.app
 	@if [ "$@" = "iphoneos" ]; then \
-		codesign --force --sign - --timestamp=none _build/Payload/Feather.app; \
+		codesign --force --sign - --timestamp=none _build/Payload/Signer.app; \
 	else \
-		codesign --force --sign - --timestamp=none --entitlements "Feather/Supporting Files/Feather-Catalyst.entitlements" _build/Payload/Feather.app; \
+		codesign --force --sign - --timestamp=none --entitlements "Signer/Supporting Files/Signer-Catalyst.entitlements" _build/Payload/Signer.app; \
 	fi;
-	cp deps/* _build/Payload/Feather.app/ || true
+	cp deps/* _build/Payload/Signer.app/ || true
 
 	mkdir -p packages
 
 	@if [ "$@" = "iphoneos" ]; then \
-		ditto -c -k --sequesterRsrc --keepParent _build/Payload "packages/Feather.ipa"; \
+		ditto -c -k --sequesterRsrc --keepParent _build/Payload "packages/Signer.ipa"; \
 	else \
-		ditto -c -k --sequesterRsrc --keepParent _build/Payload/Feather.app "packages/Feather_Catalyst.zip"; \
+		ditto -c -k --sequesterRsrc --keepParent _build/Payload/Signer.app "packages/Signer_Catalyst.zip"; \
 	fi

@@ -2,7 +2,7 @@ Package: com.geegeekoby.signer
 Name: Signer
 Version: @VERSION@
 Architecture: iphoneos-arm64
-Description: On-device IPA signer (fork of Feather by khcrysalis)
+Description: Signer - on-device IPA signer and installer
 Maintainer: geegeekoby
 Author: geegeekoby (based on Feather by khcrysalis, GPL-3.0)
 Section: Utilities

@@ -34,7 +34,7 @@ jobs:
       - name: Work out version
         id: ver
         run: |
-          BASE=$(grep '^FEATHER_PROJECT_VERSION=' Feather.xcconfig | cut -d= -f2)
+          BASE=$(grep '^SIGNER_PROJECT_VERSION=' Signer.xcconfig | cut -d= -f2)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
           else
@@ -46,9 +46,9 @@ jobs:
       - name: Self-test Apple ID crypto (SRP / BigUInt)
         run: |
           swiftc -O -o /tmp/signer-selftest \
-            Feather/AppleID/Crypto/BigUInt.swift \
-            Feather/AppleID/Crypto/AppleIDCrypto.swift \
-            Feather/AppleID/Crypto/GSASRPClient.swift \
+            Signer/AppleID/Crypto/BigUInt.swift \
+            Signer/AppleID/Crypto/AppleIDCrypto.swift \
+            Signer/AppleID/Crypto/GSASRPClient.swift \
             scripts/selftest/main.swift
           /tmp/signer-selftest
 
