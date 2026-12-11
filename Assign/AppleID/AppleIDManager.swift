@@ -1,0 +1,225 @@
+//
+//  AppleIDManager.swift
+//  Assign
+//
+//  Part of Assign (GPL-3.0-or-later).
+//  Ties sign-in, device registration, certificate, App ID and profile creation together
+//  and hands the result to Assign's existing (zsign) signing + install flow as a normal certificate.
+//
+
+import Foundation
+import NimbleExtensions
+import UIKit
+import OSLog
+
+/// Assign's prepared signing identity for one bundle identifier.
+struct AppleIDSigningIdentity {
+	let certificate: CertificatePair
+	let bundleIdentifier: String
+	let isFreeTeam: Bool
+}
+
+@MainActor
+final class AppleIDManager: ObservableObject {
+	static let shared = AppleIDManager()
+
+	private struct Credentials: Codable { var appleID: String; var password: String }
+	private struct StoredSession: Codable {
+		var gsa: GSASession
+		var xcodeToken: String
+		var teamID: String?
+		var teamName: String?
+		var teamIsFree: Bool?
+	}
+	private struct StoredKey: Codable { var serial: String; var der: Data }
+
+	@Published private(set) var signedInAppleID: String?
+	@Published private(set) var teamName: String?
+	@Published var status: String?
+	@Published var pendingTwoFactor: TwoFactorRequest?
+	private var twoFactorContinuation: CheckedContinuation<TwoFactorAction, Error>?
+
+	private init() {
+		if let s = AppleIDKeychain.getCodable(StoredSession.self, "session") {
+			signedInAppleID = s.gsa.appleID
+			teamName = s.teamName
+		}
+	}
+
+	// MARK: Sign in / out
+	func signIn(appleID: String, password: String) async throws {
+		status = .localized("Signing in…")
+		defer { status = nil }
+		let gsa = GSAClient()
+		let session = try await gsa.login(username: appleID, password: password) { [weak self] request in
+			guard let self else { throw AppleIDError.cancelled }
+			return try await self.askForTwoFactor(request)
+		}
+		let token = try await gsa.appToken("com.apple.gs.xcode.auth", session: session)
+		var stored = StoredSession(gsa: session, xcodeToken: token)
+		let dev = DeveloperServicesClient(adsid: session.adsid, xcodeToken: token)
+		let teams = try await dev.listTeams()
+		guard let team = teams.first else {
+			throw AppleIDError.noTeam
+		}
+		stored.teamID = team.teamID
+		stored.teamName = team.name
+		stored.teamIsFree = team.isFree
+		AppleIDKeychain.setCodable(Credentials(appleID: appleID, password: password), for: "credentials")
+		AppleIDKeychain.setCodable(stored, for: "session")
+		signedInAppleID = session.appleID
+		teamName = team.name
+	}
+
+	func signOut() {
+		AppleIDKeychain.removeAll()
+		signedInAppleID = nil
+		teamName = nil
+		Task { await AnisetteProvider.shared.reset() }
+	}
+
+	// MARK: 2FA bridge to the UI
+	private func askForTwoFactor(_ request: TwoFactorRequest) async throws -> TwoFactorAction {
+		try await withCheckedThrowingContinuation { cont in
+			self.twoFactorContinuation = cont
+			self.pendingTwoFactor = request
+		}
+	}
+
+	func answerTwoFactor(_ action: TwoFactorAction?) {
+		let cont = twoFactorContinuation
+		twoFactorContinuation = nil
+		pendingTwoFactor = nil
+		if let action { cont?.resume(returning: action) } else { cont?.resume(throwing: AppleIDError.cancelled) }
+	}
+
+	// MARK: Session helpers
+	/// Returns a working developer client, signing in again with the Keychain credentials if the token expired.
+	private func developerClient() async throws -> (DeveloperServicesClient, StoredSession) {
+		guard var stored = AppleIDKeychain.getCodable(StoredSession.self, "session") else { throw AppleIDError.notSignedIn }
+		var dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)
+		do {
+			_ = try await dev.listTeams()
+		} catch {
+			guard let creds = AppleIDKeychain.getCodable(Credentials.self, "credentials") else { throw AppleIDError.notSignedIn }
+			try await signIn(appleID: creds.appleID, password: creds.password)
+			guard let fresh = AppleIDKeychain.getCodable(StoredSession.self, "session") else { throw AppleIDError.notSignedIn }
+			stored = fresh
+			dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)
+		}
+		return (dev, stored)
+	}
+
+	/// Reuses Assign's development certificate for the team if Apple still lists it, otherwise makes a new one.
+	private func ensureCertificateKey(dev: DeveloperServicesClient, teamID: String) async throws -> Data {
+		let account = "key.\(teamID)"
+		let certs = try await dev.listCerts(teamID: teamID)
+		if let stored = AppleIDKeychain.getCodable(StoredKey.self, account),
+		   certs.contains(where: { $0.serial.caseInsensitiveCompare(stored.serial) == .orderedSame }) {
+			return stored.der
+		}
+		let key = try CSRBuilder.generateKey()
+		let csr = try CSRBuilder.makeCSR(for: key.privateKey, commonName: "Assign")
+		let machineName = "Assign - " + UIDevice.current.name
+		let serial: String
+		do {
+			serial = try await dev.submitCSR(teamID: teamID, csrPEM: csr, machineName: machineName)
+		} catch {
+			// Free accounts can hold very few development certs. Only revoke ones Assign itself made.
+			let ours = certs.filter { ($0.machineName ?? "").hasPrefix("Assign") || ($0.machineName ?? "").hasPrefix("Signer") }
+			guard !ours.isEmpty else { throw error }
+			for c in ours { try await dev.revokeCert(teamID: teamID, serial: c.serial) }
+			serial = try await dev.submitCSR(teamID: teamID, csrPEM: csr, machineName: machineName)
+		}
+		AppleIDKeychain.setCodable(StoredKey(serial: serial, der: key.privateKeyDER), for: account)
+		return key.privateKeyDER
+	}
+
+	/// Bundle ID used for an app under this team. Free teams can't claim IDs other people registered,
+	/// so (like other Apple ID sideloaders) we append the team ID.
+	func bundleIdentifier(for original: String, teamID: String) -> String {
+		original.hasSuffix("." + teamID) ? original : original + "." + teamID
+	}
+
+	/// Prepares a certificate + provisioning profile for one app and registers it with Assign's certificate store.
+	/// - Parameter exactIdentifier: use the identifier as-is (used for Assign's own App ID in host mode).
+	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false) async throws -> AppleIDSigningIdentity {
+		defer { status = nil }
+		status = .localized("Contacting Apple…")
+		let (dev, stored) = try await developerClient()
+		guard let teamID = stored.teamID else { throw AppleIDError.noTeam }
+
+		status = .localized("Registering this device…")
+		guard let udid = DeviceUDID.resolve()?.udid else { throw AppleIDError.noUDID }
+		try await dev.ensureDevice(teamID: teamID, name: UIDevice.current.name, udid: udid)
+
+		status = .localized("Preparing certificate…")
+		let keyDER = try await ensureCertificateKey(dev: dev, teamID: teamID)
+
+		status = .localized("Creating App ID…")
+		let identifier = exactIdentifier ? originalBundleID : bundleIdentifier(for: originalBundleID, teamID: teamID)
+		let appID = try await dev.ensureAppID(teamID: teamID, name: appName, identifier: identifier)
+
+		status = .localized("Downloading provisioning profile…")
+		let profile = try await dev.downloadProfile(teamID: teamID, appIDID: appID.appIDID)
+
+		let cert = try await storeCertificate(keyDER: keyDER, profile: profile, nickname: "Apple ID • \(identifier)")
+		return AppleIDSigningIdentity(certificate: cert, bundleIdentifier: identifier, isFreeTeam: stored.teamIsFree ?? true)
+	}
+
+	private func storeCertificate(keyDER: Data, profile: Data, nickname: String) async throws -> CertificatePair {
+		for old in Storage.shared.getAllCertificates() where old.nickname == nickname {
+			Storage.shared.deleteCertificate(for: old)
+		}
+		let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("AssignAppleID_\(UUID().uuidString)", isDirectory: true)
+		try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: tmp) }
+		// zsign accepts a PEM private key in place of a .p12 and picks the matching cert from the profile.
+		let keyURL = tmp.appendingPathComponent("key.p12")
+		let profileURL = tmp.appendingPathComponent("profile.mobileprovision")
+		try Data(CSRBuilder.pem(keyDER, label: "RSA PRIVATE KEY").utf8).write(to: keyURL, options: .completeFileProtection)
+		try profile.write(to: profileURL)
+		let handler = CertificateFileHandler(key: keyURL, provision: profileURL, password: nil, nickname: nickname)
+		try await handler.copy()
+		try await handler.addToDatabase()
+		// addCertificate saves on the calling context synchronously.
+		guard let cert = Storage.shared.getAllCertificates().first(where: { $0.nickname == nickname }) else {
+			throw AppleIDError.parse("certificate store")
+		}
+		return cert
+	}
+
+	// MARK: Sign & install
+	/// Prepares an identity for the app and signs it with Assign's normal pipeline. Calls completion on the main queue.
+	func signAndInstall(_ app: AppInfoPresentable, completion: @escaping (Error?) -> Void) {
+		Task { @MainActor in
+			do {
+				guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
+				let identity = try await prepareIdentity(originalBundleID: original, appName: app.name ?? "App")
+				var options = OptionsManager.shared.options
+				options.appIdentifier = identity.bundleIdentifier
+				options.signingOption = .default
+				options.post_installAppAfterSigned = true
+				if identity.isFreeTeam {
+					// Each extension would need its own App ID (free accounts get 10 a week), so drop them.
+					options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
+				}
+				status = .localized("Signing…")
+				FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in
+					DispatchQueue.main.async {
+						self.status = nil
+						if error == nil {
+							DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+								NotificationCenter.default.post(name: Notification.Name("Assign.installApp"), object: nil)
+							}
+						}
+						completion(error)
+					}
+				}
+			} catch {
+				status = nil
+				completion(error)
+			}
+		}
+	}
+}

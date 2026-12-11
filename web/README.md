@@ -1,4 +1,4 @@
-# Signer Web (owner-only)
+# Assign Web (owner-only)
 
 A private page you open in Safari on your iPhone: register the phone's UDID, sign in with your Apple ID (password + 2FA),
 upload an IPA, and install the signed app straight from Safari (`itms-services`).
@@ -46,6 +46,6 @@ iPhone Safari ──► Vercel (web/api/*)  ──► Apple GrandSlam + develope
 ## Notes / limits
 * Bundle IDs get `.<TEAMID>` appended; PlugIns/Extensions/Watch apps are stripped (each would need its own App ID).
 * Free Apple IDs: apps last 7 days, 10 App IDs per 7 days, 3 sideloaded apps at a time.
-* Signer revokes only development certs it created (machine name starting "Signer") when Apple's cert limit is hit.
+* Assign revokes only development certs it created (machine name starting "Assign") when Apple's cert limit is hit.
 
 Protocol code in `api/_lib/{gsa,anisette,dev}.ts` is ported from Impactor (MPL-2.0) and is also available under MPL-2.0.

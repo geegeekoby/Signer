@@ -1,7 +1,7 @@
 #!/bin/sh
-# Signer rootless postinst
-APP=/var/jb/Applications/Signer.app
-ENT=/var/jb/usr/share/signer/Signer.entitlements
+# Assign rootless postinst
+APP=/var/jb/Applications/Assign.app
+ENT=/var/jb/usr/share/assign/Assign.entitlements
 PATH="/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH"
 
 if [ "$1" = "configure" ] || [ -z "$1" ]; then
@@ -10,7 +10,7 @@ if [ "$1" = "configure" ] || [ -z "$1" ]; then
     find "$APP/Frameworks" -type f \( -name '*.dylib' -o -perm -u+x \) 2>/dev/null | while read -r f; do
       ldid -S "$f" >/dev/null 2>&1 || true
     done
-    ldid -S"$ENT" "$APP/Signer" || echo "Signer: ldid re-sign failed (continuing)"
+    ldid -S"$ENT" "$APP/Assign" || echo "Assign: ldid re-sign failed (continuing)"
   fi
   if command -v uicache >/dev/null 2>&1; then
     uicache -p "$APP" || true

@@ -1,4 +1,4 @@
-// CI self-test for Signer's SRP / BigUInt code (built with swiftc on the macOS runner).
+// CI self-test for Assign's SRP / BigUInt code (built with swiftc on the macOS runner).
 import Foundation
 import CryptoKit
 

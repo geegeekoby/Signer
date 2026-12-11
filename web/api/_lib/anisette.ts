@@ -1,4 +1,4 @@
-// Part of Signer (GPL-3.0-or-later). Anisette v3 client (v1 fallback). Protocol ported from
+// Part of Assign (GPL-3.0-or-later). Anisette v3 client (v1 fallback). Protocol ported from
 // Impactor's omnisette (https://github.com/claration/impactor, MPL-2.0); this file is also available under MPL-2.0.
 import crypto from "node:crypto";
 import * as plist from "plist";

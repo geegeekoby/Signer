@@ -1,0 +1,15 @@
+//
+//  default.xcconfig
+//  Assign
+//
+//  Created by samsam on 2/5/26.
+//
+
+ASSIGN_PROJECT_VERSION=2.10.0
+ASSIGN_PRODUCT_BUNDLE_IDENTIFIER=com.geegeekoby.assign
+ASSIGN_DISAMBIGUATOR=${DEVELOPMENT_TEAM}
+
+AD_HOC_CODE_SIGNING_ALLOWED = YES
+
+DEPLOYMENT_LOCATION = YES
+DSTROOT = $(SRCROOT)/_build/

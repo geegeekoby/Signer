@@ -1,5 +1,5 @@
 #!/bin/sh
-APP=/var/jb/Applications/Signer.app
+APP=/var/jb/Applications/Assign.app
 PATH="/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH"
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
   if command -v uicache >/dev/null 2>&1; then

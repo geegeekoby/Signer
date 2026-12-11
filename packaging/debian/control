@@ -1,8 +1,8 @@
-Package: com.geegeekoby.signer
-Name: Signer
+Package: com.geegeekoby.assign
+Name: Assign
 Version: @VERSION@
 Architecture: iphoneos-arm64
-Description: Signer - on-device IPA signer and installer
+Description: Assign - on-device IPA signer and installer
 Maintainer: geegeekoby
 Author: geegeekoby (based on Feather by khcrysalis, GPL-3.0)
 Section: Utilities

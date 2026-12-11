@@ -10,11 +10,11 @@ export async function GET(req: Request) {
   const t = signToken({ u: 1, exp: Date.now() + 3600_000 });
   const profile = plist.build({
     PayloadContent: { URL: origin(req) + "/api/udid?t=" + encodeURIComponent(t), DeviceAttributes: ["UDID", "PRODUCT", "VERSION"] },
-    PayloadOrganization: "Signer", PayloadDisplayName: "Signer – read device ID",
-    PayloadDescription: "Lets your Signer page read this iPhone's UDID so Apple can register it for signing. Nothing is installed.",
-    PayloadVersion: 1, PayloadUUID: crypto.randomUUID().toUpperCase(), PayloadIdentifier: "com.geegeekoby.signer.udid", PayloadType: "Profile Service",
+    PayloadOrganization: "Assign", PayloadDisplayName: "Assign – read device ID",
+    PayloadDescription: "Lets your Assign page read this iPhone's UDID so Apple can register it for signing. Nothing is installed.",
+    PayloadVersion: 1, PayloadUUID: crypto.randomUUID().toUpperCase(), PayloadIdentifier: "com.geegeekoby.assign.udid", PayloadType: "Profile Service",
   } as any);
-  return new Response(profile, { headers: { "content-type": "application/x-apple-aspen-config", "content-disposition": 'attachment; filename="signer-udid.mobileconfig"', "cache-control": "no-store" } });
+  return new Response(profile, { headers: { "content-type": "application/x-apple-aspen-config", "content-disposition": 'attachment; filename="assign-udid.mobileconfig"', "cache-control": "no-store" } });
 }
 
 export async function POST(req: Request) {
