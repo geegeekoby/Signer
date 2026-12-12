@@ -145,70 +145,67 @@ extension HeartbeatManager {
 	// MARK: - RSD Tunnel
 
 	internal func ensureRSDTunnel() -> Bool {
-		guard !isRestartInProgress else {
-			return true
-		}
-		
-		isRestartInProgress = true
+		(try? ensureRSDTunnelOrThrow()) != nil
+	}
+
+	/// Opens the RemotePairing tunnel to this device over the loopback VPN.
+	/// Tries 49152 first, then any ports the app found for `_remotepairing._tcp`.
+	internal func ensureRSDTunnelOrThrow() throws {
 		restartLock.lock()
 		defer { restartLock.unlock() }
-		
-		guard let pairingFile = getPairingRsd() else {
-			Logger.heartbeat.error("RSD pairing file not found")
-			return false
-		}
-		
-		var addr = sockaddr_in()
-		memset(&addr, 0, MemoryLayout.size(ofValue: addr))
-		addr.sin_family = sa_family_t(AF_INET)
-		addr.sin_port = CFSwapInt16HostToBig(port_rsd)
-		
-		guard inet_pton(AF_INET, ipAddress, &addr.sin_addr) == 1 else {
-			Logger.heartbeat.error("Invalid IP address")
-			return false
-		}
-		
-		var newAdapter: AdapterHandle?
-		var newHandshake: RsdHandshakeHandle?
-		
-		print("h")
-		
-		let result = withUnsafePointer(to: &addr) {
-			$0.withMemoryRebound(to: idevice_sockaddr.self, capacity: 1) { ptr in
-				tunnel_create_rppairing(
-					ptr,
-					socklen_t(MemoryLayout<sockaddr_in>.size),
-					"IdeviceKit",
-					pairingFile,
-					nil,
-					nil,
-					&newAdapter,
-					&newHandshake
-				)
+
+		var ports: [UInt16] = [port_rsd]
+		for p in extraRsdPorts where !ports.contains(p) { ports.append(p) }
+
+		var lastError: Error = IDeviceSwiftError(message: "No RemotePairing port answered on 10.7.0.1. Check the loopback VPN is on.")
+
+		for rsdPort in ports {
+			guard let pairingFile = getPairingRsd() else {
+				throw IDeviceSwiftError(message: "The pairing record couldn't be read. Pair again in Assign.")
 			}
+			defer { rp_pairing_file_free(pairingFile) }
+
+			var addr = sockaddr_in()
+			memset(&addr, 0, MemoryLayout.size(ofValue: addr))
+			addr.sin_family = sa_family_t(AF_INET)
+			addr.sin_port = CFSwapInt16HostToBig(rsdPort)
+			guard inet_pton(AF_INET, ipAddress, &addr.sin_addr) == 1 else {
+				throw IDeviceSwiftError(message: "Invalid IP address")
+			}
+
+			var newAdapter: AdapterHandle?
+			var newHandshake: RsdHandshakeHandle?
+
+			let result = withUnsafePointer(to: &addr) {
+				$0.withMemoryRebound(to: idevice_sockaddr.self, capacity: 1) { ptr in
+					tunnel_create_rppairing(
+						ptr,
+						socklen_t(MemoryLayout<sockaddr_in>.size),
+						"Assign",
+						pairingFile,
+						nil,
+						nil,
+						&newAdapter,
+						&newHandshake
+					)
+				}
+			}
+
+			if let err = result {
+				lastError = IDeviceSwiftError(err)
+				Logger.heartbeat.error("RSD tunnel on port \(rsdPort) failed: \(err.pointee.code)")
+				idevice_error_free(err)
+				continue
+			}
+
+			if let oldHandshake = handshake { rsd_handshake_free(oldHandshake) }
+			if let oldAdapter = adapter { adapter_free(oldAdapter) }
+			adapter = newAdapter
+			handshake = newHandshake
+			return
 		}
-				
-		if let err = result {
-			let error = IDeviceSwiftError(err)
-			Logger.heartbeat.error("\(error): \(err.pointee.code)")
-			return false
-		}
-				
-		if let oldHandshake = handshake {
-			rsd_handshake_free(oldHandshake)
-		}
-		if let oldAdapter = adapter {
-			adapter_free(oldAdapter)
-		}
-		
-		adapter = newAdapter
-		handshake = newHandshake
-		
-		rp_pairing_file_free(pairingFile)
-		
-		isRestartInProgress = false
-		
-		return true
+
+		throw lastError
 	}
 
 	// MARK: - Start Heartbeat

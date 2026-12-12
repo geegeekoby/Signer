@@ -56,6 +56,14 @@ struct TunnelView: View {
 				}
 			}
 			
+			Section {
+				NavigationLink(destination: DirectInstallSetupView()) {
+					Label(.localized("On-device install setup"), systemImage: "iphone.and.arrow.forward")
+				}
+			} footer: {
+				Text(.localized("Guided setup: Developer Mode, pairing on this iPhone (iOS 27) and the loopback VPN."))
+			}
+
 			NBSection(.localized("Help")) {
 				if isLocalDevVpnAvailable {
 					Button(.localized("Connect to LocalDevVPN"), systemImage: "link") {
@@ -73,14 +81,14 @@ struct TunnelView: View {
 				allowedContentTypes:  [.xmlPropertyList, .plist, .mobiledevicepairing],
 				onDocumentsPicked: { urls in
 					guard let selectedFileURL = urls.first else { return }
-					FR.movePairing(selectedFileURL)
+					try? DirectInstallManager.shared.importPairingFile(selectedFileURL)
 					doesHavePairingFile = true
 				}
 			)
 			.ignoresSafeArea()
 		}
 		.onAppear {
-			doesHavePairingFile = FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile())
+			doesHavePairingFile = HeartbeatManager.shared.hasAnyPairing
 				? true
 				: false
 			if let url = URL(string: "localdevvpn://") {

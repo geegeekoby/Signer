@@ -13,6 +13,11 @@ extension HeartbeatManager {
 	/// Check connection to socket/tunnel
 	/// - Returns: Tuple for connection status and error message (if any)
 	public func checkSocketConnection(timeoutInSeconds: Double = 2.0) -> (isConnected: Bool, error: String?) {
+		checkSocketConnection(port: port, timeoutInSeconds: timeoutInSeconds)
+	}
+
+	/// Check a TCP connection to 10.7.0.1 on a given port.
+	public func checkSocketConnection(port: UInt16, timeoutInSeconds: Double = 2.0) -> (isConnected: Bool, error: String?) {
 		let socketFD = socket(AF_INET, SOCK_STREAM, 0)
 		if socketFD == -1 {
 			return (false, "Failed to create socket")
@@ -95,13 +100,13 @@ extension HeartbeatManager {
 	}
 	
 	func getPairingRsd() -> RpPairingFileHandle? {
-		guard fileManager.fileExists(atPath: Self.pairingFile()) else {
+		guard fileManager.fileExists(atPath: Self.rpPairingFile()) else {
 			return nil
 		}
 		
 		var pairingFile: RpPairingFileHandle?
 		
-		guard rp_pairing_file_read(Self.pairingFile(), &pairingFile) == nil else {
+		guard rp_pairing_file_read(Self.rpPairingFile(), &pairingFile) == nil else {
 			return nil
 		}
 		

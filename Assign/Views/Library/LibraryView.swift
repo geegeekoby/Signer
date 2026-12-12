@@ -17,6 +17,7 @@ struct LibraryView: View {
 	@State private var _selectedInfoAppPresenting: AnyApp?
 	@State private var _selectedSigningAppPresenting: AnyApp?
 	@ObservedObject private var _actionPresenter = AssignActionPresenter.shared
+	@ObservedObject private var _directPresenter = DirectInstallPresenter.shared
 	@State private var _selectedInstallAppPresenting: AnyApp?
 	@State private var _isImportingPresenting = false
 	@State private var _isDownloadingPresenting = false
@@ -249,9 +250,16 @@ struct LibraryView: View {
 			.sheet(item: $_actionPresenter.runApp) { app in
 				RunInAssignSheet(app: app.base)
 			}
-			.onReceive(NotificationCenter.default.publisher(for: Notification.Name("Assign.installApp"))) { _ in
+			.sheet(item: $_directPresenter.job) { job in
+				DirectInstallSheet(job: job)
+			}
+			.onReceive(NotificationCenter.default.publisher(for: Notification.Name("Assign.installApp"))) { note in
 				if let latest = _signedApps.first {
-					_selectedInstallAppPresenting = AnyApp(base: latest)
+					if (note.object as? String) == "direct" {
+						_directPresenter.job = DirectInstallJob(kind: .signed, app: latest, title: latest.name ?? "App")
+					} else {
+						_selectedInstallAppPresenting = AnyApp(base: latest)
+					}
 				}
 			}
 			.onChange(of: _editMode) { mode in

@@ -54,14 +54,22 @@ jobs:
             scripts/selftest/main.swift
           /tmp/assign-selftest
 
-      - name: Cache idevice build
-        uses: actions/cache@v4
+      - name: Restore idevice build
+        id: idevice-cache
+        uses: actions/cache/restore@v4
         with:
           path: IDeviceKitten/IDevice.xcframework
           key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh') }}
 
       - name: Build idevice (Rust, aarch64-apple-ios)
         run: bash scripts/build-idevice.sh
+
+      - name: Save idevice build
+        if: steps.idevice-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: IDeviceKitten/IDevice.xcframework
+          key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh') }}
 
       - name: Build (unsigned)
         run: make iphoneos

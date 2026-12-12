@@ -36,6 +36,10 @@ Outputs land in `packages/`:
 - `com.geegeekoby.assign_<version>_iphoneos-arm64.deb`: installs to `/var/jb/Applications/Assign.app`;
   postinst re-signs with `ldid` (if present) and runs `uicache -p`; prerm runs `uicache -u`.
 
+## Install on this iPhone
+On-device install over a loopback VPN (self-pairing on iOS 27, or an imported pairing file): see [docs/ON_DEVICE_INSTALL.md](docs/ON_DEVICE_INSTALL.md).
+Before `make iphoneos`, run `scripts/build-idevice.sh` (needs rustup) to build idevice for aarch64-apple-ios.
+
 ## Apple ID signing and Assign Apps
 See [docs/APPLE_ID_AND_ASSIGN_APPS.md](docs/APPLE_ID_AND_ASSIGN_APPS.md).
 

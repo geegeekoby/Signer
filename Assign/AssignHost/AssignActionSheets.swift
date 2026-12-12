@@ -43,6 +43,15 @@ struct AppleIDSignSheet: View {
 							Label(String.localized("Sign & Install"), systemImage: "signature")
 						}
 						.disabled(working)
+						Button {
+							dismiss()
+							DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+								DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+							}
+						} label: {
+							Label(String.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward")
+						}
+						.disabled(working)
 					} footer: {
 						Text(String.localized("Signs with your Apple ID's development certificate and installs with your current installation method. On free accounts the bundle ID gets your team ID appended and app extensions are removed."))
 					}
@@ -190,6 +199,10 @@ struct AcknowledgementsView: View {
 		("Impactor (plume_core, omnisette)", "MIT / MPL-2.0", "Apple ID sign-in, anisette and developer-services protocol logic ported from Impactor. https://github.com/claration/impactor"),
 		("LiveContainer", "AGPL-3.0", "The idea of running apps inside the host process comes from LiveContainer by Duy Tran (khanhduytran0) and contributors. Assign's host is its own implementation and contains no LiveContainer code. https://github.com/LiveContainer/LiveContainer"),
 		("SideStore / AltStore", "AGPL-3.0", "Reference for the Apple ID signing flow (no code copied). https://github.com/SideStore/SideStore"),
+		("idevice", "MIT", "On-device install (pairing, RemotePairing tunnel, lockdown, AFC, installation_proxy) uses idevice by Jackson Coxson (jkcoxson) and contributors, built from source. Copyright (c) Jackson Coxson. https://github.com/jkcoxson/idevice"),
+		("IDeviceKit", "MIT", "Swift wrapper around idevice by Samara M (khcrysalis), vendored and extended in Assign. Copyright (c) 2025 khcrysalis. https://github.com/khcrysalis/IDeviceKit"),
+		("StikDebug, atelier-install, TreeNB", "Reference only", "Their on-device self-pairing and loopback VPN approach informed Assign's design. No code copied."),
+		("LocalDevVPN / StosVPN / WireGuard", "Separate apps", "Assign works with these loopback VPN apps; it doesn't include them."),
 		("zsign", "MIT", "Code signing engine. https://github.com/zhlynn/zsign"),
 		("OpenSSL", "Apache-2.0", "Used by zsign. https://www.openssl.org")
 	]

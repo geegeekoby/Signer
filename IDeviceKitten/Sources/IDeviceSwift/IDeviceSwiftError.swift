@@ -8,7 +8,10 @@
 import Foundation
 import IDevice
 
-struct IDeviceSwiftError: Error {
+struct IDeviceSwiftError: Error, CustomStringConvertible, LocalizedError {
+	var description: String { _code == 0 || _code == -7001 ? _message : "[\(_code)] \(_message)" }
+	var errorDescription: String? { description }
+
 	private let _message: String
 	private let _code: Int32
 	

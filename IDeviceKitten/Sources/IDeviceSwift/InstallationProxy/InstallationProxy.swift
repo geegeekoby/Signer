@@ -1,8 +1,9 @@
 //
-//  ConduitInstaller.swift
-//  Feather
-//
-//  Created by samara on 23.04.2025.
+//  InstallationProxy.swift
+//  IDeviceKit (MIT) — originally by samara (khcrysalis), 23.04.2025.
+//  Extended for Assign: transport selection (RemotePairing tunnel or lockdown over the
+//  loopback VPN), streamed AFC upload to PublicStaging, PackageType Developer, and
+//  installd error codes surfaced to the user.
 //
 
 import Foundation
@@ -26,176 +27,155 @@ public class InstallationProxy: Identifiable, ObservableObject {
 	}
 	
 	public func install(at url: URL, suspend: Bool = false) async throws {
-		var afcClient: AfcClientHandle?
-		var fileHandle: AfcFileHandle?
-		var installproxy: InstallationProxyClientHandle?
-		
 		try await Task.detached(priority: .utility) {
-			guard FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile()) else {
-				throw IDeviceSwiftError(message: "Missing Pairing")
-			}
-			
-			if await self._heartbeat.isRsd {
-				guard await self._heartbeat.ensureRSDTunnel() else {
-					throw IDeviceSwiftError(message: "Missing Pairing")
-				}
-			} else {
-				guard await self._heartbeat.checkSocketConnection().isConnected else {
-					throw IDeviceSwiftError(message: "Missing Pairing")
-				}
-			}
-			
-			defer {
-				afc_client_free(afcClient)
-				installation_proxy_client_free(installproxy)
-			}
-			
-			let heartbeat = await self._heartbeat
-			
-			if heartbeat.isRsd {
-				guard let adapter = heartbeat.adapter else {
-					throw IDeviceSwiftError(message: "Cannot find RSD adapter")
-				}
-				
-				guard let handshake = heartbeat.handshake else {
-					throw IDeviceSwiftError(message: "Cannot find RSD handshake")
-				}
-	
-				guard afc_client_connect_rsd(adapter, handshake, &afcClient) == nil else {
-					throw IDeviceSwiftError(message: "Cannot connect to AFC")
-				}
-			} else {
-				guard let provider = heartbeat.provider else {
-					throw IDeviceSwiftError(message: "Cannot find TCP provider")
-				}
-				
-				guard afc_client_connect(provider, &afcClient) == nil else {
-					throw IDeviceSwiftError(message: "Cannot connect to AFC")
-				}
-			}
-			
-			let stagingDir = "PublicStaging"
-			
-			let afc_make_directory_result =  afc_make_directory(afcClient, stagingDir)
-			guard afc_make_directory_result == nil else {
-				throw IDeviceSwiftError(afc_make_directory_result)
-			}
-			
-			print("1")
-			
-			let remoteDir = "/\(stagingDir)/\(self._uuid).ipa"
-			
-			let afc_file_open_result = afc_file_open(afcClient, remoteDir, AfcWrOnly, &fileHandle)
-			guard afc_file_open_result == nil else {
-				throw IDeviceSwiftError(afc_file_open_result)
-			}
-			
-			print("2")
-			
-			try await self._updateStatus(with: .sendingPayload)
-			
-			guard let fileHandle = fileHandle else {
-				throw IDeviceSwiftError(message: "Missing File Handle")
-			}
-			
-			let data = try Data(contentsOf: url)
-			let totalSize = data.count
-			let chunkSize = 64 * 1024 * 1024 // 67mb
-			var totalBytesWritten = 0
-			
-			guard let rawBuffer = data.withUnsafeBytes({ $0.baseAddress })?.assumingMemoryBound(to: UInt8.self) else {
-				throw IDeviceSwiftError(message: "Error writing to AFC")
-			}
-			
-			while totalBytesWritten < totalSize {
-				let bytesLeft = totalSize - totalBytesWritten
-				let bytesToWrite = min(chunkSize, bytesLeft)
-				let writePtr = rawBuffer.advanced(by: totalBytesWritten)
-				
-				let result = afc_file_write(fileHandle, writePtr, bytesToWrite)
-				if result != nil {
-					throw IDeviceSwiftError(result)
-				}
-				
-				totalBytesWritten += bytesToWrite
-				
-				let progress = Double(totalBytesWritten) / Double(totalSize)
-				try await self._updateUploadProgress(with: progress)
-			}
-			
-			print(2)
-			
-			let afc_file_close_result = afc_file_close(fileHandle)
-			guard afc_file_close_result == nil else {
-				throw IDeviceSwiftError(afc_file_close_result)
-			}
-			
-			try await self._updateStatus(with: .installing)
-			
-			
-			if heartbeat.isRsd {
-				guard let adapter = heartbeat.adapter else {
-					throw IDeviceSwiftError(message: "Cannot find RSD adapter")
-				}
-				
-				guard let handshake = heartbeat.handshake else {
-					throw IDeviceSwiftError(message: "Cannot find RSD handshake")
-				}
-				
-				print(3)
-				
-				let installation_proxy_connect_rsd_result = installation_proxy_connect_rsd(adapter, handshake, &installproxy)
-				guard installation_proxy_connect_rsd_result == nil else {
-					throw IDeviceSwiftError(installation_proxy_connect_rsd_result)
-				}
-			} else {
-				guard let provider = heartbeat.provider else {
-					throw IDeviceSwiftError(message: "Cannot find TCP provider")
-				}
-				let installation_proxy_connect_result = installation_proxy_connect(provider, &installproxy)
-				guard installation_proxy_connect_result == nil else {
-					throw IDeviceSwiftError(installation_proxy_connect_result)
-				}
-			}
-			
-			print(4)
-			
-			let installError: UnsafeMutablePointer<IdeviceFfiError>? = remoteDir.withCString { cString in
-				let context = Unmanaged.passUnretained(self).toOpaque()
-				
-				if suspend {
-					DispatchQueue.main.async {
-						UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
-					}
-				}
-				
-				return installation_proxy_install_with_callback(
-					installproxy,
-					cString,
-					nil, // options
-					Self._installationProgressCallback,
-					context
-				)
-			}
-			
-			guard installError == nil else {
-				throw IDeviceSwiftError(installError)
-			}
-			
-			try await Task.sleep(nanoseconds: 350_000_000)
-			try await self._updateStatus(with: .completed(.success(())))
+			try await self._install(at: url, suspend: suspend)
 		}.value
 	}
 	
-	private func _updateStatus(with status: InstallerStatusViewModel.InstallerStatus) async throws {
-		await MainActor.run {
-			self.viewModel.status = status
+	private func _install(at url: URL, suspend: Bool) async throws {
+		let heartbeat = _heartbeat
+		var afcClient: AfcClientHandle?
+		var installproxy: InstallationProxyClientHandle?
+		defer {
+			if let afcClient { afc_client_free(afcClient) }
+			if let installproxy { installation_proxy_client_free(installproxy) }
 		}
+		
+		guard heartbeat.hasAnyPairing else {
+			throw DirectInstallError.notPaired
+		}
+		
+		// 1. Transport
+		if heartbeat.isRsd {
+			do {
+				try heartbeat.ensureRSDTunnelOrThrow()
+			} catch {
+				throw DirectInstallError.tunnelFailed(String(describing: error))
+			}
+		} else {
+			let probe = heartbeat.checkSocketConnection()
+			guard probe.isConnected else {
+				throw DirectInstallError.vpnOff(probe.error ?? "")
+			}
+			if heartbeat.provider == nil {
+				heartbeat.start(true)
+				for _ in 0..<40 where heartbeat.provider == nil {
+					try await Task.sleep(nanoseconds: 100_000_000)
+				}
+			}
+		}
+		
+		// 2. AFC → PublicStaging
+		if heartbeat.isRsd {
+			guard let adapter = heartbeat.adapter, let handshake = heartbeat.handshake else {
+				throw DirectInstallError.tunnelFailed("No RemotePairing tunnel")
+			}
+			if let err = afc_client_connect_rsd(adapter, handshake, &afcClient) {
+				throw DirectInstallError.ffi("Couldn't open AFC", err)
+			}
+		} else {
+			guard let provider = heartbeat.provider else {
+				throw DirectInstallError.tunnelFailed("Couldn't talk to lockdownd at 10.7.0.1:62078. The pairing file may be for a different iPhone, or it has been reset.")
+			}
+			if let err = afc_client_connect(provider, &afcClient) {
+				throw DirectInstallError.ffi("Couldn't open AFC", err)
+			}
+		}
+		
+		let stagingDir = "PublicStaging"
+		if let err = afc_make_directory(afcClient, stagingDir) {
+			// Already existing is fine on some versions; only fail if we can't open the file below.
+			idevice_error_free(err)
+		}
+		
+		let remotePath = "/\(stagingDir)/\(_uuid).ipa"
+		var fileHandle: AfcFileHandle?
+		if let err = afc_file_open(afcClient, remotePath, AfcWrOnly, &fileHandle) {
+			throw DirectInstallError.ffi("Couldn't create the upload in PublicStaging", err)
+		}
+		guard let fileHandle else {
+			throw DirectInstallError.message("Couldn't create the upload in PublicStaging")
+		}
+		
+		await _set(.sendingPayload)
+		
+		let reader = try FileHandle(forReadingFrom: url)
+		defer { try? reader.close() }
+		let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+		let totalSize = max(1, (attrs[.size] as? NSNumber)?.intValue ?? 1)
+		var written = 0
+		let chunkSize = 4 * 1024 * 1024
+		
+		while true {
+			let chunk = try reader.read(upToCount: chunkSize) ?? Data()
+			if chunk.isEmpty { break }
+			let err: UnsafeMutablePointer<IdeviceFfiError>? = chunk.withUnsafeBytes { raw in
+				afc_file_write(fileHandle, raw.bindMemory(to: UInt8.self).baseAddress, chunk.count)
+			}
+			if let err {
+				_ = afc_file_close(fileHandle)
+				throw DirectInstallError.ffi("Upload to the iPhone failed", err)
+			}
+			written += chunk.count
+			let progress = min(1.0, Double(written) / Double(totalSize))
+			await MainActor.run { self.viewModel.uploadProgress = progress }
+		}
+		
+		if let err = afc_file_close(fileHandle) {
+			throw DirectInstallError.ffi("Upload to the iPhone failed", err)
+		}
+		
+		await _set(.installing)
+		
+		// 3. installation_proxy
+		if heartbeat.isRsd {
+			guard let adapter = heartbeat.adapter, let handshake = heartbeat.handshake else {
+				throw DirectInstallError.tunnelFailed("No RemotePairing tunnel")
+			}
+			if let err = installation_proxy_connect_rsd(adapter, handshake, &installproxy) {
+				throw DirectInstallError.ffi("Couldn't reach installd", err)
+			}
+		} else {
+			guard let provider = heartbeat.provider else {
+				throw DirectInstallError.tunnelFailed("Lost the lockdown connection")
+			}
+			if let err = installation_proxy_connect(provider, &installproxy) {
+				throw DirectInstallError.ffi("Couldn't reach installd", err)
+			}
+		}
+		
+		let options = plist_new_dict()
+		plist_dict_set_item(options, "PackageType", plist_new_string("Developer"))
+		defer { plist_free(options) }
+		
+		if suspend {
+			DispatchQueue.main.async {
+				UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
+			}
+		}
+		
+		let context = Unmanaged.passUnretained(self).toOpaque()
+		let installError = remotePath.withCString { cString in
+			installation_proxy_install_with_callback(
+				installproxy,
+				cString,
+				options,
+				Self._installationProgressCallback,
+				context
+			)
+		}
+		
+		if let installError {
+			throw DirectInstallError.ffi("installd refused the app", installError)
+		}
+		
+		try await Task.sleep(nanoseconds: 350_000_000)
+		await _set(.completed(.success(())))
 	}
 	
-	private func _updateUploadProgress(with status: Double) async throws {
+	private func _set(_ status: InstallerStatusViewModel.InstallerStatus) async {
 		await MainActor.run {
-			self.viewModel.uploadProgress = status
+			self.viewModel.status = status
 		}
 	}
 	
@@ -205,14 +185,8 @@ public class InstallationProxy: Identifiable, ObservableObject {
 	) -> Void = { progress, context in
 		guard let context = context else { return }
 		let installer = Unmanaged<InstallationProxy>.fromOpaque(context).takeUnretainedValue()
-		Task {
-			try? await installer._updateInstallProgress(with: Double(progress) / 100.0)
-		}
-	}
-	
-	private func _updateInstallProgress(with status: Double) async throws {
-		await MainActor.run {
-			self.viewModel.installProgress = status
+		Task { @MainActor in
+			installer.viewModel.installProgress = Double(progress) / 100.0
 		}
 	}
 }

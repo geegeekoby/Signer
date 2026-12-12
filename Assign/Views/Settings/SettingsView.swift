@@ -52,6 +52,9 @@ struct SettingsView: View {
 					NavigationLink(destination: InstallationView()) {
 						_label(.localized("Installation"), "arrow.down.app.fill")
 					}
+					NavigationLink(destination: DirectInstallSetupView()) {
+						_label(.localized("On-device install"), "iphone.and.arrow.forward")
+					}
 					NavigationLink(destination: ArchiveView()) {
 						_label(.localized("Archive & Compression"), "archivebox.fill")
 					}
