@@ -165,7 +165,8 @@ final class GSAClient {
 
 	// MARK: SRP
 	private func loginEmailPass(username rawUser: String, password: String) async throws -> State {
-		let username = rawUser.lowercased()
+		// Sent exactly as typed (trimmed), the same string in init, complete and H(I), like the web signer and Impactor.
+		let username = rawUser.trimmingCharacters(in: .whitespacesAndNewlines)
 		let srp = GSASRPClient()
 		let cpd = try await anisette.headers(cpd: true, clientInfo: false, appInfo: false)
 

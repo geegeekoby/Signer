@@ -14,7 +14,7 @@ import Foundation
 
 /// SRP-6a client in the shape Apple's GSA endpoint expects:
 /// x = H(s | H(":" | P)) where P = PBKDF2-SHA256(SHA256(password), s, i) (no username in x),
-/// k = H(N | PAD(g)), u = H(A | B), K = H(S), M1 = H(H(N) xor H(g) | H(I) | s | A | B | K), M2 = H(A | M1 | K).
+/// k = H(N | PAD(g)), u = H(PAD(A) | PAD(B)), K = H(S), M1 = H(H(N) xor H(PAD(g)) | H(I) | s | A | B | K), M2 = H(A | M1 | K).
 struct GSASRPClient {
 	static let N = BigUInt(hex: """
 	AC6BDB41324A9A9BF166DE5E1389582FAF72B6651987EE07FC3192943DB56050A37329CBB4A099ED8193E0757767A13DD52312AB4B03310D\
@@ -67,7 +67,10 @@ struct GSASRPClient {
 		guard !(B % N).isZero else { return nil }
 
 		let k = BigUInt(bytes: H(nBytes + g.bytes(padTo: nBytes.count)))
-		let u = BigUInt(bytes: H(A + Bbytes))
+		// u = H(PAD(A) | PAD(B)), both padded to the length of N (RFC 5054), as the web signer does.
+		let Apad = BigUInt(bytes: A).bytes(padTo: nBytes.count)
+		let Bpad = B.bytes(padTo: nBytes.count)
+		let u = BigUInt(bytes: H(Apad + Bpad))
 		guard !u.isZero else { return nil }
 		let x = BigUInt(bytes: H(s + H(Array(":".utf8) + p)))
 
@@ -77,9 +80,12 @@ struct GSASRPClient {
 		let K = H(S.bytes())
 
 		let hN = H(nBytes)
-		let hg = H(g.bytes())
+		// RFC 5054 / Apple: H(N) xor H(PAD(g)), g left-padded to the length of N. Hashing the 1-byte g gives a wrong M1,
+		// which Apple reports as "Enter the correct password" (-22406 / -20101).
+		let hg = H(g.bytes(padTo: nBytes.count))
 		let hxor = zip(hN, hg).map { $0 ^ $1 }
-		let M1 = H(hxor + H(Array(username.utf8)) + s + A + Bbytes + K)
+		// A and B go into M1 as minimal big-endian bytes (no padding), like pysrp and the web signer.
+		let M1 = H(hxor + H(Array(username.utf8)) + s + BigUInt(bytes: A).bytes() + B.bytes() + K)
 		let M2 = H(A + M1 + K)
 		return Proof(M1: M1, expectedM2: M2, K: K)
 	}
