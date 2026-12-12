@@ -32,6 +32,11 @@ struct DirectInstallSetupView: View {
 	@State private var importing = false
 	@State private var importError: String?
 	@AppStorage(AutoRefreshManager.enabledKey) private var autoRefresh = true
+	@AppStorage(WireGuardLoopback.kindKey) private var vpnKind = LoopbackVPNKind.wireguard.rawValue
+	@ObservedObject private var wg = WireGuardLoopback.shared
+	@State private var showQR = false
+	@State private var wgError: String?
+	private let _ticker = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
 
 	var body: some View {
 		ScrollView {
@@ -66,6 +71,9 @@ struct DirectInstallSetupView: View {
 		.onAppear { manager.refreshVPN() }
 		.onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
 			manager.refreshVPN()
+		}
+		.onReceive(_ticker) { _ in
+			if !manager.vpn.isReady { manager.refreshVPN() } else { wg.refreshStats() }
 		}
 		.fileImporter(isPresented: $importing, allowedContentTypes: [.xmlPropertyList, .propertyList, .data]) { result in
 			do {
@@ -156,16 +164,67 @@ struct DirectInstallSetupView: View {
 
 	@ViewBuilder private func _vpn() -> some View {
 		let vpn = manager.vpn
+		let isWG = vpnKind == LoopbackVPNKind.wireguard.rawValue
+		Picker(String.localized("Loopback VPN app"), selection: $vpnKind) {
+			Text(String.localized("WireGuard")).tag(LoopbackVPNKind.wireguard.rawValue)
+			Text(String.localized("LocalDevVPN / StosVPN")).tag(LoopbackVPNKind.localdevvpn.rawValue)
+		}
+		.pickerStyle(.segmented)
+		.onChange(of: vpnKind) { _ in
+			if vpnKind == LoopbackVPNKind.wireguard.rawValue { wg.ensureRunning() } else { wg.stop() }
+			manager.refreshVPN()
+		}
 		HStack {
 			Circle().fill(vpn.isReady ? AssignTheme.accent : (vpn.tunnelInterfaceUp ? AssignTheme.warning : AssignTheme.danger)).frame(width: 10, height: 10)
-			Text(vpn.isReady
-				 ? String.localized("Connected to this iPhone through %@.", arguments: vpn.interfaceName ?? "the VPN")
-				 : (vpn.tunnelInterfaceUp ? String.localized("VPN is on but this iPhone didn't answer at 10.7.0.1. Check pairing and Developer Mode.") : String.localized("VPN is off. Switch on LocalDevVPN, StosVPN or WireGuard (10.7.0.1 config).")))
-				.font(.subheadline)
+			Text(_vpnStatus(vpn, isWG: isWG)).font(.subheadline)
 		}
-		Text(String.localized("Assign can't run its own VPN: free Apple IDs can't use Apple's Network Extension entitlement. A free loopback VPN app routes 10.7.0.1 back to this iPhone. It stays on this phone; nothing leaves it."))
-			.font(.footnote).foregroundStyle(.secondary)
-		HStack {
+		if isWG {
+			Text(String.localized("WireGuard (recommended in NZ): free on the App Store. Assign answers the tunnel itself while it's open, so nothing leaves this iPhone."))
+				.font(.footnote).foregroundStyle(.secondary)
+			VStack(alignment: .leading, spacing: 6) {
+				Text(String.localized("1. Get WireGuard from the App Store."))
+				Text(String.localized("2. Tap Add to WireGuard and choose WireGuard in the share sheet (tap More if it isn't in the row). Allow the VPN configuration when iOS asks."))
+				Text(String.localized("3. In WireGuard, switch on the tunnel called Assign, then come back here."))
+			}
+			.font(.footnote)
+			HStack {
+				Button(String.localized("Get WireGuard")) { UIApplication.shared.open(WireGuardLoopback.appStoreURL) }
+					.buttonStyle(AssignPillButtonStyle(prominent: false))
+				Button(String.localized("Add to WireGuard")) {
+					do {
+						UIActivityViewController.show(activityItems: [try wg.configFile()])
+						wgError = nil
+					} catch {
+						wgError = error.localizedDescription
+					}
+				}
+				.buttonStyle(AssignPillButtonStyle())
+			}
+			Text(_responderLine())
+				.font(.caption).foregroundStyle(.secondary)
+			if let wgError {
+				Text(wgError).font(.footnote).foregroundStyle(AssignTheme.danger)
+			}
+			DisclosureGroup(String.localized("QR code and keys"), isExpanded: $showQR) {
+				if let image = wg.qrImage() {
+					Image(uiImage: image)
+						.interpolation(.none)
+						.resizable()
+						.scaledToFit()
+						.frame(maxWidth: 240)
+						.frame(maxWidth: .infinity)
+				}
+				Text(String.localized("WireGuard can't scan its own screen, so this is only for adding the tunnel from a second device's screen. Add to WireGuard is the easy way. The QR holds a private key: don't share it."))
+					.font(.caption).foregroundStyle(.secondary)
+				Button(String.localized("Make new keys"), role: .destructive) { wg.resetKeys(); manager.refreshVPN() }
+					.font(.footnote)
+				Text(String.localized("After new keys, delete the old Assign tunnel in WireGuard and add it again."))
+					.font(.caption).foregroundStyle(.secondary)
+			}
+			.font(.subheadline)
+		} else {
+			Text(String.localized("Assign can't run its own VPN: free Apple IDs can't use Apple's Network Extension entitlement. LocalDevVPN or StosVPN route 10.7.0.1 back to this iPhone. Neither is in the NZ App Store."))
+				.font(.footnote).foregroundStyle(.secondary)
 			Button(String.localized("Open LocalDevVPN")) {
 				if let url = URL(string: "localdevvpn://enable?scheme=assign"), UIApplication.shared.canOpenURL(url) {
 					UIApplication.shared.open(url)
@@ -173,10 +232,38 @@ struct DirectInstallSetupView: View {
 					UIApplication.shared.open(URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044")!)
 				}
 			}
-			.buttonStyle(AssignPillButtonStyle())
-			Button(String.localized("Check again")) { manager.refreshVPN() }
-				.buttonStyle(AssignPillButtonStyle(prominent: false))
+			.buttonStyle(AssignPillButtonStyle(prominent: false))
 		}
+		Button(String.localized("Check again")) { manager.refreshVPN() }
+			.buttonStyle(AssignPillButtonStyle(prominent: false))
+	}
+
+	private func _vpnStatus(_ vpn: LoopbackVPNStatus, isWG: Bool) -> String {
+		if vpn.isReady {
+			return String.localized("Connected to this iPhone through %@.", arguments: vpn.interfaceName ?? "the VPN")
+		}
+		if isWG {
+			if !vpn.tunnelInterfaceUp { return String.localized("The WireGuard tunnel Assign is off. Switch it on in WireGuard.") }
+			if !wg.stats.tunnelTalking { return String.localized("WireGuard is on but hasn't reached Assign yet. Keep Assign open for a few seconds; if it stays like this, add the tunnel again.") }
+			return String.localized("WireGuard reaches Assign, but this iPhone didn't answer at 10.7.0.1. Check pairing and Developer Mode.")
+		}
+		return vpn.tunnelInterfaceUp
+			? String.localized("VPN is on but this iPhone didn't answer at 10.7.0.1. Check pairing and Developer Mode.")
+			: String.localized("VPN is off. Switch on LocalDevVPN or StosVPN.")
+	}
+
+	private func _responderLine() -> String {
+		let s = wg.stats
+		guard s.running else {
+			return String.localized("Assign's responder isn't running (error %@). Tap Check again.", arguments: String(wg.startError != 0 ? wg.startError : s.lastError))
+		}
+		var line = String.localized("Assign is listening on 127.0.0.1:%@.", arguments: String(WireGuardResponder.port))
+		if let last = s.lastHandshake {
+			line += " " + String.localized("Last handshake %@ ago, %@ packets passed back.", arguments: String(max(0, Int(Date().timeIntervalSince(last)))) + "s", String(s.reflected))
+		} else {
+			line += " " + String.localized("No handshake from WireGuard yet.")
+		}
+		return line
 	}
 
 	@ViewBuilder private func _autoRefreshCard() -> some View {
@@ -254,7 +341,7 @@ struct DirectInstallSheet: View {
 							Label(String.localized("Finish on-device install setup"), systemImage: "checklist")
 						}
 					} footer: {
-						Text(String.localized("Pair Assign with this iPhone and switch on the loopback VPN first."))
+						Text(String.localized("Pair Assign with this iPhone and switch on the loopback VPN (the WireGuard tunnel Assign) first."))
 					}
 				}
 				if started {

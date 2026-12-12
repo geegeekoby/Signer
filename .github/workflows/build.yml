@@ -54,12 +54,15 @@ jobs:
             scripts/selftest/main.swift
           /tmp/assign-selftest
 
+      - name: Test WireGuard responder against boringtun
+        run: cargo test --release --manifest-path native/assign-wg/Cargo.toml
+
       - name: Restore idevice build
         id: idevice-cache
         uses: actions/cache/restore@v4
         with:
           path: IDeviceKitten/IDevice.xcframework
-          key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh') }}
+          key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh', 'native/assign-wg/**') }}
 
       - name: Build idevice (Rust, aarch64-apple-ios)
         run: bash scripts/build-idevice.sh
@@ -69,7 +72,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: IDeviceKitten/IDevice.xcframework
-          key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh') }}
+          key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh', 'native/assign-wg/**') }}
 
       - name: Build (unsigned)
         run: make iphoneos

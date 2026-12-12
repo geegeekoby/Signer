@@ -32,6 +32,7 @@ struct AssignApp: App {
 			}
 			.animation(.smooth, value: downloadManager.manualDownloads.description)
 			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+				WireGuardLoopback.shared.ensureRunning()
 				Task { await AutoRefreshManager.shared.runOnForeground() }
 			}
 			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in

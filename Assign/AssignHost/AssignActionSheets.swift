@@ -203,6 +203,8 @@ struct AcknowledgementsView: View {
 		("IDeviceKit", "MIT", "Swift wrapper around idevice by Samara M (khcrysalis), vendored and extended in Assign. Copyright (c) 2025 khcrysalis. https://github.com/khcrysalis/IDeviceKit"),
 		("StikDebug, atelier-install, TreeNB", "Reference only", "Their on-device self-pairing and loopback VPN approach informed Assign's design. No code copied."),
 		("LocalDevVPN / StosVPN / WireGuard", "Separate apps", "Assign works with these loopback VPN apps; it doesn't include them."),
+		("RustCrypto (chacha20poly1305, blake2, hmac) and x25519-dalek", "MIT / Apache-2.0 / BSD-3-Clause", "Crypto for Assign's own WireGuard loopback responder."),
+		("boringtun by Cloudflare", "BSD-3-Clause", "Reference WireGuard implementation Assign's responder is tested against."),
 		("zsign", "MIT", "Code signing engine. https://github.com/zhlynn/zsign"),
 		("OpenSSL", "Apache-2.0", "Used by zsign. https://www.openssl.org")
 	]

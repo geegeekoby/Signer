@@ -3,8 +3,9 @@
 //  IDeviceKit extension for Assign (MIT).
 //
 //  A free Apple ID can't carry the Network Extension entitlement, so Assign can't run its own
-//  VPN. It relies on a loopback VPN app (LocalDevVPN, StosVPN or WireGuard with the usual
-//  10.7.0.0/10.7.0.1 config) that routes 10.7.0.1 back to this iPhone. This checks for it.
+//  VPN. It relies on a loopback VPN app that routes 10.7.0.1 back to this iPhone: the official
+//  WireGuard app with Assign's tunnel (answered by WireGuardResponder inside Assign), or
+//  LocalDevVPN / StosVPN. This checks for it.
 //
 
 import Foundation
