@@ -25,24 +25,27 @@ async function gsaPost(request: Record<string, unknown>) {
   const d = plist.parse(await res.text()) as any;
   return d.Response as Record<string, any>;
 }
-function checkStatus(r: Record<string, any>) {
+function checkStatus(r: Record<string, any>, step = "gsa") {
   const s = r.Status || r;
-  if (s.ec && s.ec !== 0) throw new AppleError(s.ec, s.em || "Unknown error");
+  // Logs only the step and Apple's status code: never usernames, passwords, keys or tokens.
+  console.log("[gsa] " + step + " ec=" + (s.ec ?? 0) + (s.au ? " au=" + s.au : ""));
+  if (s.ec && s.ec !== 0) throw new AppleError(s.ec, (s.em || "Unknown error") + " (Apple status " + s.ec + ")");
 }
 
 export async function srpLogin(rawUser: string, password: string): Promise<LoginResult> {
-  const user = rawUser.trim().toLowerCase();
+  // Sent exactly as typed (trimmed), the same string in init, complete and H(I), as Impactor, gsa.py and icloud-auth do.
+  const user = rawUser.trim();
   let a: bigint, A: Buffer;
   do { a = toBig(crypto.randomBytes(32)); A = publicA(a); } while (A.length !== 256);
   const cpd = await anisetteHeaders({ cpd: true });
   const init = await gsaPost({ A2k: A, cpd, o: "init", ps: ["s2k", "s2k_fo"], u: user });
-  checkStatus(init);
+  checkStatus(init, "init");
   // plist returns <data> as Uint8Array, not Buffer: srpProof() normalises every byte input.
   if (!init.s || !init.B || typeof init.i !== "number" || typeof init.c !== "string") throw new AppleError(-1, "Apple's sign-in response was incomplete");
   const c: string = init.c;
   const { M1, M2, K } = srpProof(user, password, a, { s: init.s, B: init.B, i: init.i, sp: init.sp });
   const res = await gsaPost({ M1, c, cpd, o: "complete", u: user });
-  checkStatus(res);
+  checkStatus(res, "complete sp=" + (init.sp || "s2k"));
   if (!res.M2 || !bytes(res.M2, "M2").equals(M2)) throw new AppleError(-1, "Server proof did not verify");
   const spd = plist.parse(decryptSpd(K, res.spd).toString("utf8")) as Spd;
   spd.appleId ||= user;

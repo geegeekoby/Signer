@@ -54,15 +54,19 @@ export function srpProof(user: string, password: string, a: bigint, init: SrpIni
   const nB = toBuf(N), B = toBig(Bb);
   if (B % N === 0n) throw new Error("Invalid server challenge");
   const k = toBig(H(nB, toBuf(g, nB.length)));
-  const u = toBig(H(A, Bb));
+  // u = H(PAD(A) | PAD(B)) as in pysrp with rfc5054 (A is always 256 bytes here; B is padded in case Apple drops a leading zero).
+  const u = toBig(H(toBuf(toBig(A), N_BYTES), toBuf(B, N_BYTES)));
   if (u === 0n) throw new Error("Invalid server challenge");
   const x = toBig(H(s, H(Buffer.from(":"), p)));
   const kgx = (k * modpow(g, x, N)) % N;
   const S = modpow(((B % N) + N - kgx) % N, a + u * x, N);
   const K = H(toBuf(S));
-  const hN = H(nB), hg = H(toBuf(g));
+  // RFC 5054 / Apple: H(N) xor H(PAD(g)), with g left-padded to the length of N. Hashing the 1-byte g here gives a wrong M1,
+  // which Apple reports as "Enter the correct password" (-20101).
+  const hN = H(nB), hg = H(toBuf(g, nB.length));
   const hx = Buffer.from(hN.map((v, i) => v ^ hg[i]));
-  const M1 = H(hx, H(Buffer.from(user)), s, A, Bb, K);
+  // A and B go into M1 as minimal big-endian bytes (no padding), like pysrp's long_to_bytes and the Rust srp crate.
+  const M1 = H(hx, H(Buffer.from(user, "utf8")), s, toBuf(toBig(A)), toBuf(B), K);
   const M2 = H(A, M1, K);
   return { M1, M2, K, A };
 }
