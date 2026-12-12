@@ -190,6 +190,9 @@ extension LibraryCellView {
 			Button(.localized("Install"), systemImage: "square.and.arrow.down") {
 				selectedInstallAppPresenting = AnyApp(base: app)
 			}
+			Button(.localized("Install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
+				DirectInstallPresenter.shared.job = DirectInstallJob(kind: .signed, app: app, title: app.name ?? "App")
+			}
 			Button(.localized("Re-sign"), systemImage: "signature") {
 				selectedSigningAppPresenting = AnyApp(base: app)
 			}
@@ -207,6 +210,9 @@ extension LibraryCellView {
 		
 		Button(.localized("Sign & Install with Apple ID"), systemImage: "person.crop.circle.badge.checkmark") {
 			AssignActionPresenter.shared.appleIDApp = AnyApp(base: app)
+		}
+		Button(.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
+			DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
 		}
 		Button(.localized("Run in Assign"), systemImage: "play.rectangle") {
 			AssignActionPresenter.shared.runApp = AnyApp(base: app)

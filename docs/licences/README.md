@@ -10,5 +10,8 @@ Assign as a whole is licensed under the GNU GPL v3 (see `/LICENSE`).
 | [SideStore](https://github.com/SideStore/SideStore) / [AltStore](https://github.com/altstoreio/AltStore) | AGPL-3.0 | Consulted for the overall flow only; no code copied. SideStore/AltSign (no licence file) was not used. |
 | [zsign](https://github.com/zhlynn/zsign) via Zsign-Package | MIT | Code signing. |
 | OpenSSL | Apache-2.0 | Used by zsign. |
+| [idevice](https://github.com/jkcoxson/idevice) by Jackson Coxson and contributors | MIT | On-device install: device-initiated pairing (pairable host), RemotePairing tunnel, lockdown, AFC and installation_proxy. Built from source for `aarch64-apple-ios` in CI by `scripts/build-idevice.sh` (pinned commit). `idevice-MIT.txt`. |
+| [IDeviceKit](https://github.com/khcrysalis/IDeviceKit) by Samara M | MIT | Swift wrapper around idevice, vendored in `IDeviceKitten/` and extended (self-pairing host, loopback VPN check, installd error messages). `IDeviceKit-MIT.txt`. |
+| StikDebug, atelier-install, TreeNB | — | Consulted for the on-device self-pairing + loopback VPN approach only; no code copied. minimuxer, em_proxy, AltStore, SideStore and LiveContainer code (AGPL) is **not** used. |
 
 The in-app **Settings → Acknowledgements** screen shows the same credits.

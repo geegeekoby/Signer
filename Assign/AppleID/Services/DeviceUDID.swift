@@ -41,6 +41,7 @@ enum DeviceUDID {
 
 	static func resolve() -> (udid: String, source: String)? {
 		if let m = manual { return (m, "Entered manually") }
+		if let s = UserDefaults.standard.string(forKey: "Assign.direct.pairedUDID"), !s.isEmpty { return (s, "Paired on this iPhone") }
 		if let p = fromPairingFile() { return (p, "Pairing file") }
 		if let g = fromMobileGestalt() { return (g, "MobileGestalt") }
 		return nil

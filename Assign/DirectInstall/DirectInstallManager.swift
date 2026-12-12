@@ -1,0 +1,297 @@
+//
+//  DirectInstallManager.swift
+//  Assign
+//
+//  Part of Assign (GPL-3.0-or-later).
+//  "Install on this iPhone": pairing, loopback VPN check, AFC + installation_proxy install
+//  through idevice, and the 7-day refresh list for apps signed with a free Apple ID.
+//
+
+import Foundation
+import SwiftUI
+import CoreData
+import UIKit
+import UserNotifications
+import IDeviceSwift
+import Zip
+import NimbleExtensions
+
+struct DirectRefreshRecord: Codable, Identifiable, Equatable {
+	var id: String { bundleIdentifier }
+	/// Bundle ID as installed (with the team suffix on free accounts).
+	var bundleIdentifier: String
+	/// Bundle ID of the original IPA in the Library.
+	var originalIdentifier: String
+	var name: String
+	var sourceUUID: String?
+	var installedAt: Date
+	var isAssign: Bool = false
+
+	var expiresAt: Date { installedAt.addingTimeInterval(7 * 24 * 3600) }
+}
+
+@MainActor
+final class DirectInstallManager: ObservableObject {
+	static let shared = DirectInstallManager()
+
+	@AppStorage("Assign.direct.developerModeConfirmed") var developerModeConfirmed = false
+	@Published private(set) var vpn = LoopbackVPNStatus(tunnelInterfaceUp: false, lockdownReachable: false, interfaceName: nil)
+	@Published private(set) var pairedDeviceName: String?
+	@Published private(set) var records: [DirectRefreshRecord] = []
+	@Published var pairingCode: String?
+	@Published var pairingStatus: String?
+	@Published var isPairing = false
+	@Published var refreshStatus: String?
+
+	private var _host: SelfPairingHost?
+	private let _recordsKey = "Assign.direct.refreshRecords"
+
+	private init() {
+		if let data = UserDefaults.standard.data(forKey: _recordsKey),
+		   let list = try? JSONDecoder().decode([DirectRefreshRecord].self, from: data) {
+			records = list
+		}
+		pairedDeviceName = UserDefaults.standard.string(forKey: "Assign.direct.pairedName")
+	}
+
+	// MARK: State
+	@Published private(set) var hasPairing: Bool = HeartbeatManager.shared.hasAnyPairing
+	func updatePairingState() { hasPairing = HeartbeatManager.shared.hasAnyPairing }
+	var pairingKind: String {
+		if HeartbeatManager.shared.isRsd { return .localized("Remote pairing (paired on this iPhone)") }
+		if FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile()) { return .localized("Imported pairing file") }
+		return .localized("Not paired")
+	}
+	var isReady: Bool { hasPairing && vpn.isReady }
+
+	func refreshVPN() {
+		Task.detached {
+			let status = LoopbackVPN.check()
+			await MainActor.run { self.vpn = status }
+		}
+	}
+
+	// MARK: Pairing (iOS 27 self-pairing)
+	func startSelfPairing() {
+		guard !isPairing else { return }
+		isPairing = true
+		pairingCode = nil
+		pairingStatus = .localized("Getting ready…")
+		let host = SelfPairingHost()
+		host.onPin = { [weak self] pin in self?.pairingCode = pin }
+		host.onStatus = { [weak self] s in
+			DispatchQueue.main.async {
+				switch s {
+				case "Waiting for iPhone": self?.pairingStatus = .localized("Waiting. Open Settings › Privacy & Security › Developer Mode and tap Pair with… then choose Assign.")
+				case "iPhone connected": self?.pairingStatus = .localized("iPhone found. Type the code below when Settings asks.")
+				default: self?.pairingStatus = s
+				}
+			}
+		}
+		_host = host
+		let path = HeartbeatManager.rpPairingFile()
+		let name = "Assign on " + UIDevice.current.name
+		Task {
+			do {
+				let result = try await host.run(hostName: name, savingTo: path)
+				self.pairedDeviceName = result.deviceName.isEmpty ? UIDevice.current.name : result.deviceName
+				UserDefaults.standard.set(self.pairedDeviceName, forKey: "Assign.direct.pairedName")
+				if !result.udid.isEmpty, DeviceUDID.isPlausible(result.udid), DeviceUDID.manual == nil {
+					UserDefaults.standard.set(result.udid, forKey: "Assign.direct.pairedUDID")
+				}
+				self.pairingStatus = .localized("Paired with %@.", arguments: self.pairedDeviceName ?? "")
+			} catch is CancellationError {
+				self.pairingStatus = nil
+			} catch {
+				self.pairingStatus = .localized("Pairing didn't finish: %@", arguments: error.localizedDescription)
+			}
+			self.pairingCode = nil
+			self.isPairing = false
+			self._host = nil
+			self.updatePairingState()
+		}
+	}
+
+	func cancelSelfPairing() {
+		_host?.cancel()
+	}
+
+	/// Imports a pairing file. RemotePairing records go to rpPairingFile.plist; classic lockdown
+	/// pairing files (jitterbugpair, idevice_pair, iloader) go to pairingFile.plist.
+	func importPairingFile(_ url: URL) throws {
+		let access = url.startAccessingSecurityScopedResource()
+		defer { if access { url.stopAccessingSecurityScopedResource() } }
+		let data = try Data(contentsOf: url)
+		guard let dict = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+			throw DirectInstallError.message(.localized("That file isn't a pairing file."))
+		}
+		let isLockdown = dict["HostCertificate"] != nil || dict["DeviceCertificate"] != nil || dict["HostPrivateKey"] != nil
+		let fm = FileManager.default
+		if isLockdown {
+			try? fm.removeItem(atPath: HeartbeatManager.pairingFile())
+			try data.write(to: URL(fileURLWithPath: HeartbeatManager.pairingFile()))
+			// Prefer the imported file over an old remote-pairing record.
+			try? fm.removeItem(atPath: HeartbeatManager.rpPairingFile())
+			HeartbeatManager.shared.start(true)
+		} else {
+			try? fm.removeItem(atPath: HeartbeatManager.rpPairingFile())
+			try data.write(to: URL(fileURLWithPath: HeartbeatManager.rpPairingFile()))
+		}
+		updatePairingState()
+	}
+
+	func forgetPairing() {
+		try? FileManager.default.removeItem(atPath: HeartbeatManager.rpPairingFile())
+		try? FileManager.default.removeItem(atPath: HeartbeatManager.pairingFile())
+		UserDefaults.standard.removeObject(forKey: "Assign.direct.pairedName")
+		pairedDeviceName = nil
+		updatePairingState()
+	}
+
+	// MARK: Install
+	/// Archives a signed app and installs it with installation_proxy. Throws DirectInstallError with installd details.
+	func install(_ app: AppInfoPresentable, viewModel: InstallerStatusViewModel) async throws {
+		if HeartbeatManager.shared.isRsd {
+			HeartbeatManager.shared.extraRsdPorts = await RemotePairingPortFinder.find()
+		}
+		let handler = ArchiveHandler(app: app, viewModel: viewModel)
+		try await handler.move()
+		let packageURL = try await handler.archive()
+		let proxy = InstallationProxy(viewModel: viewModel)
+		try await proxy.install(at: packageURL, suspend: app.identifier == Bundle.main.bundleIdentifier)
+		developerModeConfirmed = true
+	}
+
+	// MARK: Refresh list
+	func remember(_ record: DirectRefreshRecord) {
+		records.removeAll { $0.bundleIdentifier == record.bundleIdentifier }
+		records.append(record)
+		_save()
+		_scheduleReminder(for: record)
+	}
+
+	func forget(_ record: DirectRefreshRecord) {
+		records.removeAll { $0 == record }
+		_save()
+		UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["Assign.refresh." + record.bundleIdentifier])
+	}
+
+	var dueSoon: [DirectRefreshRecord] {
+		records.filter { $0.expiresAt.timeIntervalSinceNow < 2 * 24 * 3600 }
+	}
+
+	private func _save() {
+		if let data = try? JSONEncoder().encode(records) {
+			UserDefaults.standard.set(data, forKey: _recordsKey)
+		}
+	}
+
+	private func _scheduleReminder(for record: DirectRefreshRecord) {
+		let center = UNUserNotificationCenter.current()
+		center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+			guard granted else { return }
+			let fire = record.expiresAt.addingTimeInterval(-24 * 3600)
+			guard fire > Date() else { return }
+			let content = UNMutableNotificationContent()
+			content.title = String.localized("Refresh %@", arguments: record.name)
+			content.body = String.localized("It stops opening in about a day. Turn on your loopback VPN and tap Refresh in Assign.")
+			let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+			let request = UNNotificationRequest(
+				identifier: "Assign.refresh." + record.bundleIdentifier,
+				content: content,
+				trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+			)
+			center.add(request)
+		}
+	}
+
+	// MARK: Sign with Apple ID + install
+	/// Signs a Library app with the signed-in Apple ID and installs it on this iPhone.
+	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel) async throws {
+		guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
+		let appleID = AppleIDManager.shared
+		let identity = try await appleID.prepareIdentity(
+			originalBundleID: original,
+			appName: app.name ?? "App",
+			exactIdentifier: isAssign
+		)
+		var options = OptionsManager.shared.options
+		options.appIdentifier = identity.bundleIdentifier
+		options.signingOption = .default
+		options.post_installAppAfterSigned = false
+		if identity.isFreeTeam {
+			options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
+		}
+		appleID.status = .localized("Signing…")
+		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+			FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in
+				if let error { cont.resume(throwing: error) } else { cont.resume() }
+			}
+		}
+		appleID.status = nil
+		guard let signed = _newestSigned(identifier: identity.bundleIdentifier) else {
+			throw DirectInstallError.message(.localized("Signing finished but Assign couldn't find the signed copy."))
+		}
+		remember(DirectRefreshRecord(
+			bundleIdentifier: identity.bundleIdentifier,
+			originalIdentifier: original,
+			name: app.name ?? identity.bundleIdentifier,
+			sourceUUID: app.isSigned ? nil : app.uuid,
+			installedAt: Date(),
+			isAssign: isAssign
+		))
+		try await install(signed, viewModel: viewModel)
+	}
+
+	/// Re-signs and reinstalls one remembered app.
+	func refresh(_ record: DirectRefreshRecord, viewModel: InstallerStatusViewModel) async throws {
+		if record.isAssign {
+			try await refreshAssign(viewModel: viewModel)
+			return
+		}
+		guard let source = _imported(uuid: record.sourceUUID, identifier: record.originalIdentifier) else {
+			throw DirectInstallError.message(.localized("The original IPA for %@ isn't in your Library any more. Import it again, then use Sign & install on this iPhone.", arguments: record.name))
+		}
+		try await signWithAppleIDAndInstall(source, viewModel: viewModel)
+	}
+
+	/// Packs the running copy of Assign into an IPA, re-signs it with a fresh 7-day profile and reinstalls it.
+	/// iOS closes Assign while it replaces itself; open it again afterwards.
+	func refreshAssign(viewModel: InstallerStatusViewModel) async throws {
+		refreshStatus = .localized("Packing Assign…")
+		defer { refreshStatus = nil }
+		let fm = FileManager.default
+		let work = fm.temporaryDirectory.appendingPathComponent("AssignSelf_\(UUID().uuidString)", isDirectory: true)
+		let payload = work.appendingPathComponent("Payload", isDirectory: true)
+		try fm.createDirectory(at: payload, withIntermediateDirectories: true)
+		try fm.copyItem(at: Bundle.main.bundleURL, to: payload.appendingPathComponent("Assign.app"))
+		let ipa = work.appendingPathComponent("Assign.ipa")
+		try Zip.zipFiles(paths: [payload], zipFilePath: ipa, password: nil, progress: nil)
+		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+			FR.handlePackageFile(ipa) { error in
+				if let error { cont.resume(throwing: error) } else { cont.resume() }
+			}
+		}
+		try? fm.removeItem(at: work)
+		guard let imported = _imported(uuid: nil, identifier: Bundle.main.bundleIdentifier ?? "") else {
+			throw DirectInstallError.message(.localized("Couldn't add Assign's own copy to the Library."))
+		}
+		try await signWithAppleIDAndInstall(imported, isAssign: true, viewModel: viewModel)
+	}
+
+	// MARK: Storage lookups
+	private func _newestSigned(identifier: String) -> Signed? {
+		let request = NSFetchRequest<Signed>(entityName: "Signed")
+		request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+		let all = (try? Storage.shared.container.viewContext.fetch(request)) ?? []
+		return all.first { $0.identifier == identifier } ?? all.first
+	}
+
+	private func _imported(uuid: String?, identifier: String) -> Imported? {
+		let request = NSFetchRequest<Imported>(entityName: "Imported")
+		request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+		let all = (try? Storage.shared.container.viewContext.fetch(request)) ?? []
+		if let uuid, let match = all.first(where: { $0.uuid == uuid }) { return match }
+		return all.first { $0.identifier == identifier }
+	}
+}
