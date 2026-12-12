@@ -236,6 +236,7 @@ struct DirectInstallSetupView: View {
 		}
 		Button(String.localized("Check again")) { manager.refreshVPN() }
 			.buttonStyle(AssignPillButtonStyle(prominent: false))
+		ConnectionTestView()
 	}
 
 	private func _vpnStatus(_ vpn: LoopbackVPNStatus, isWG: Bool) -> String {
@@ -351,6 +352,11 @@ struct DirectInstallSheet: View {
 						if let status = appleID.status ?? manager.refreshStatus { Text(status).font(.footnote) }
 						if finished { Label(String.localized("Installed"), systemImage: "checkmark.seal.fill").foregroundStyle(AssignTheme.accent) }
 					}
+				}
+				Section {
+					ConnectionTestView()
+				} footer: {
+					Text(String.localized("Checks each step: the VPN, lockdown, the pairing file, device info and AFC. If something fails, tap Copy results and send them through."))
 				}
 				if let errorText {
 					Section(String.localized("Couldn't install")) {

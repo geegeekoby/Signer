@@ -129,6 +129,13 @@ async fn run(args: Args) -> R<()> {
     step(2, "Pairing (Trust This Computer)...");
     let pairing = ensure_paired(&addr, &device).await?;
     note("Paired.");
+    // Assign talks to lockdownd over its loopback VPN, which the iPhone treats as a network
+    // connection. Without wireless lockdown switched on for this pairing, iOS closes those
+    // connections straight away (Assign sees "Broken pipe" opening AFC).
+    match enable_network_lockdown(&provider, &pairing).await {
+        Ok(()) => note("Allowed network connections for this pairing (needed for installs from Assign)."),
+        Err(e) => note(&format!("Couldn't switch on network connections ({e}). Installs from Assign may fail; run the installer again.")),
+    }
 
     // 3. Get the IPA
     let ipa_path = fetch_ipa(args.ipa.as_deref()).await?;
@@ -273,6 +280,18 @@ async fn ensure_paired(addr: &UsbmuxdAddr, d: &UsbmuxdDevice) -> R<idevice::pair
         }
     }
     Err(format!("Pairing didn't finish ({last})."))
+}
+
+async fn enable_network_lockdown(
+    provider: &idevice::provider::UsbmuxdProvider,
+    pf: &idevice::pairing_file::PairingFile,
+) -> R<()> {
+    let mut lc = LockdownClient::connect(provider).await.map_err(|e| e.to_string())?;
+    lc.start_session(pf).await.map_err(|e| e.to_string())?;
+    lc.set_value("EnableWifiDebugging", plist::Value::Boolean(true), Some("com.apple.mobile.wireless_lockdown"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 async fn place_pairing_file(

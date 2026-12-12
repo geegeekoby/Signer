@@ -10,7 +10,7 @@ import NimbleViews
 
 // MARK: - View
 struct InstallationView: View {
-	@AppStorage("Assign.installationMethod") private var _installationMethod: Int = 0
+	@AppStorage("Assign.installationMethod") private var _installationMethod: Int = 1
 	@State private var _showMethodChangedAlert = false
 
 	private let _installationMethods: [String] = [
@@ -28,7 +28,7 @@ struct InstallationView: View {
 					}
 				}
 			} footer: {
-				Text(.localized("Server (Recommended):\nUses a locally hosted server and itms-services:// to install applications.\n\nIDevice (advanced):\nUses a VPN and a pairing file. Writes to AFC and manually calls installd, while monitoring install progress by using a callback\nAdvantage: It is very reliable, does not need SSL certificates or a externally hosted server. Rather, works similarly to a computer."))
+				Text(.localized("idevice (default):\nUses the loopback VPN and a pairing file. Uploads the app over AFC and asks installd to install it, like a computer does.\n\nServer:\nUses a local web server and itms-services://. On iOS 27 this doesn't work for apps signed with a free Apple ID, so use idevice."))
 			}
 			
 			if _installationMethod == 0 {
@@ -38,16 +38,16 @@ struct InstallationView: View {
 			}
 		}
 		.onChange(of: _installationMethod) { newValue in
-			guard newValue == 1 else { return }
+			guard newValue == 0 else { return }
 			_showMethodChangedAlert = true
 		}
-		.alert(.localized("Advanced Installation Method"), isPresented: $_showMethodChangedAlert) {
-			Button(.localized("Switch Back"), role: .destructive) {
-				_installationMethod = 0
+		.alert(.localized("Server installs"), isPresented: $_showMethodChangedAlert) {
+			Button(.localized("Use idevice"), role: .cancel) {
+				_installationMethod = 1
 			}
-			Button(.localized("OK"), role: .cancel) {}
+			Button(.localized("Keep Server"), role: .destructive) {}
 		} message: {
-			Text(.localized("idevice warning"))
+			Text(.localized("Server installs don't work on iOS 27 for apps signed with a free Apple ID. iOS just won't start them, and the install stays at Ready."))
 		}
 
 

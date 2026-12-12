@@ -15,7 +15,7 @@ struct InstallPreviewView: View {
 	@Environment(\.dismiss) var dismiss
 
 	@AppStorage("Assign.useShareSheetForArchiving") private var _useShareSheet: Bool = false
-	@AppStorage("Assign.installationMethod") private var _installationMethod: Int = 0
+	@AppStorage("Assign.installationMethod") private var _installationMethod: Int = 1
 	@AppStorage("Assign.serverMethod") private var _serverMethod: Int = 0
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
@@ -156,6 +156,15 @@ struct InstallPreviewView: View {
 						await MainActor.run {
 							installer.packageUrl = packageUrl
 							viewModel.status = .ready
+							// iOS 27 silently ignores itms-services installs of free Apple ID apps. Don't hang at Ready.
+							DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+								if case .ready = viewModel.status {
+									UIAlertController.showAlertWithOk(
+										title: .localized("Install"),
+										message: .localized("iOS didn't start the install. Server installs don't work on iOS 27 for apps signed with a free Apple ID. Switch to idevice in Settings › Installation, then try again.")
+									)
+								}
+							}
 						}
 						
 						if case .installing = await viewModel.status {

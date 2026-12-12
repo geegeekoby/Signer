@@ -78,7 +78,12 @@ public class InstallationProxy: Identifiable, ObservableObject {
 				throw DirectInstallError.tunnelFailed("Couldn't talk to lockdownd at 10.7.0.1:62078. The pairing file may be for a different iPhone, or it has been reset.")
 			}
 			if let err = afc_client_connect(provider, &afcClient) {
-				throw DirectInstallError.ffi("Couldn't open AFC", err)
+				let first = DirectInstallError.ffi("Couldn't open AFC", err)
+				// Name the exact failing step (lockdown connect, StartSession, StartService AFC, AFC connect).
+				if let step = ConnectionDiagnostics.firstFailure() {
+					throw DirectInstallError.message(first.description + "\n\n" + step)
+				}
+				throw first
 			}
 		}
 		
