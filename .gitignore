@@ -7,3 +7,4 @@ deps
 cert.json
 _build
 _stage
+__pycache__/
