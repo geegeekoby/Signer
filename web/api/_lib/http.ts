@@ -1,4 +1,5 @@
 import { verifyToken } from "./crypto.js";
+import { netReason } from "./net.js";
 export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 export function cookie(req: Request, name: string): string | null {
@@ -10,5 +11,6 @@ export const origin = (req: Request) => { const u = new URL(req.url); return u.p
 export function errMsg(e: unknown) {
   if (!(e instanceof Error)) return String(e);
   const c = (e as any).cause;
+  if (e.message === "fetch failed") return "Network request failed: " + netReason(e);
   return c ? e.message + " (" + (c.code || c.message || c) + ")" : e.message;
 }
