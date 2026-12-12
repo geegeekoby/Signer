@@ -17,6 +17,7 @@ struct CertificatesView: View {
 	@State private var _isSelectedInfoPresenting: CertificatePair?
 	@State private var _certToRename: CertificatePair?
 	@State private var _newNickname: String = ""
+	@State private var _exportCert: CertificatePair?
 
 	// MARK: Fetch
 	@FetchRequest(
@@ -70,6 +71,9 @@ struct CertificatesView: View {
 					_isAddingPresenting = true
 				}
 			}
+		}
+		.sheet(item: $_exportCert) { cert in
+			ExportP12View(cert: cert)
 		}
 		.sheet(item: $_isSelectedInfoPresenting) { cert in
 			CertificatesInfoView(cert: cert)
@@ -144,6 +148,11 @@ extension CertificatesView {
 	private func _contextActions(for cert: CertificatePair) -> some View {
 		Button(.localized("Get Info"), systemImage: "info.circle") {
 			_isSelectedInfoPresenting = cert
+		}
+		if (cert.nickname ?? "").hasPrefix("Apple ID") {
+			Button(.localized("Export as .p12"), systemImage: "square.and.arrow.up.on.square") {
+				_exportCert = cert
+			}
 		}
 		Button(.localized("Change Nickname"), systemImage: "pencil") {
 			_newNickname = cert.nickname ?? ""

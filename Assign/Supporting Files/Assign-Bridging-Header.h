@@ -5,3 +5,4 @@
 #include "MachOUtils.h"
 #include "iconPoc.h"
 #include "AssignHost.h"
+#include "AssignPKCS12.h"
