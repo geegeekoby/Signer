@@ -2,14 +2,21 @@
 import crypto from "node:crypto";
 import * as plist from "plist";
 import { json, isOwner, origin } from "./_lib/http.js";
-import { signToken, verifyToken } from "./_lib/crypto.js";
 import { saveState } from "./_lib/store.js";
+import { makeEnrollToken, checkEnrollToken, extractPlist, expiredPage } from "./_lib/enroll.js";
 
 export async function GET(req: Request) {
-  if (!isOwner(req)) return json({ error: "Not signed in" }, 401);
-  const t = signToken({ u: 1, exp: Date.now() + 3600_000 });
+  const url = new URL(req.url);
+  // The signed-in page asks for a token it can put in the link (a link tap may not carry the session cookie).
+  if (url.searchParams.get("token") === "1") {
+    if (!isOwner(req)) return json({ error: "Not signed in" }, 401);
+    return json({ token: makeEnrollToken() });
+  }
+  const t = url.searchParams.get("t");
+  if (!(checkEnrollToken(t) || isOwner(req))) return expiredPage();
+  const cb = origin(req) + "/api/udid?t=" + encodeURIComponent(t && checkEnrollToken(t) ? t : makeEnrollToken());
   const profile = plist.build({
-    PayloadContent: { URL: origin(req) + "/api/udid?t=" + encodeURIComponent(t), DeviceAttributes: ["UDID", "PRODUCT", "VERSION"] },
+    PayloadContent: { URL: cb, DeviceAttributes: ["UDID", "PRODUCT", "VERSION"] },
     PayloadOrganization: "Assign", PayloadDisplayName: "Assign – read device ID",
     PayloadDescription: "Lets your Assign page read this iPhone's UDID so Apple can register it for signing. Nothing is installed.",
     PayloadVersion: 1, PayloadUUID: crypto.randomUUID().toUpperCase(), PayloadIdentifier: "com.geegeekoby.assign.udid", PayloadType: "Profile Service",
@@ -18,13 +25,14 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  // iOS's profile installer posts here without any cookies: only the token in the URL authorises it.
   const t = new URL(req.url).searchParams.get("t");
-  if (!verifyToken(t)) return new Response("expired", { status: 403 });
-  const raw = Buffer.from(await req.arrayBuffer()).toString("latin1");
-  const s = raw.indexOf("<?xml"), e = raw.indexOf("</plist>");
-  if (s < 0 || e < 0) return new Response("bad request", { status: 400 });
-  const d = plist.parse(raw.slice(s, e + 8)) as any;
-  if (!d.UDID) return new Response("no udid", { status: 400 });
-  await saveState("device", { udid: String(d.UDID), product: d.PRODUCT, version: d.VERSION, at: Date.now() });
-  return new Response(null, { status: 301, headers: { location: origin(req) + "/?udid=done" } });
+  if (!checkEnrollToken(t)) return new Response("This enrollment link has expired. Reload Assign Web and try again.", { status: 403 });
+  const xml = extractPlist(Buffer.from(await req.arrayBuffer()));
+  if (!xml) return new Response("bad request", { status: 400 });
+  let d: any;
+  try { d = plist.parse(xml); } catch { return new Response("bad request", { status: 400 }); }
+  if (!d.UDID || !/^[0-9A-Fa-f-]{8,64}$/.test(String(d.UDID))) return new Response("no udid", { status: 400 });
+  await saveState("device", { udid: String(d.UDID), product: d.PRODUCT ? String(d.PRODUCT) : undefined, version: d.VERSION ? String(d.VERSION) : undefined, at: Date.now() });
+  return new Response(null, { status: 301, headers: { location: origin(req) + "/?udid=registered" } });
 }
