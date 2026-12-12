@@ -118,7 +118,7 @@ struct AppleIDView: View {
 		errorText = nil
 		Task { @MainActor in
 			do {
-				try await manager.signIn(appleID: appleID.trimmingCharacters(in: .whitespaces), password: password)
+				try await manager.signIn(appleID: appleID.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
 				password = ""
 			} catch {
 				errorText = error.localizedDescription
