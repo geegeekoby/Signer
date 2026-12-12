@@ -12,11 +12,13 @@ import { watchJob } from "./_lib/runwatch.js";
 import { reqSid, sidOf, deviceKey, appleKey } from "./_lib/fresh.js";
 
 export const maxDuration = 60;
+/** The tiny test app's unsigned IPA (published by the "Test app" workflow). */
+export const TEST_IPA_URL = process.env.TEST_IPA_URL || "https://github.com/geegeekoby/Signer/releases/download/testapp/AssignTest.ipa";
 const blobHost = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/uploads\//;
 const LOCK_MS = 55_000;
 
 const view = (id: string, j: Job) => ({ id, status: j.status, step: j.step, stepNumber: Math.max(1, STEPS.indexOf(j.step) + 1), steps: STEPS.length,
-  label: STEP_LABELS[j.step], error: j.error, failedStep: j.failedStep, installUrl: j.installUrl, downloadUrl: j.downloadUrl, report: j.report, deviceLabel: j.deviceLabel, bundleId: j.bundleId, runUrl: j.runUrl });
+  label: STEP_LABELS[j.step], error: j.error, failedStep: j.failedStep, installUrl: j.installUrl, altInstallUrl: j.altInstallUrl, testApp: j.testApp, downloadUrl: j.downloadUrl, report: j.report, deviceLabel: j.deviceLabel, bundleId: j.bundleId, runUrl: j.runUrl });
 
 export async function GET(req: Request) {
   if (!isOwner(req)) return json({ error: "Not signed in" }, 401);
@@ -41,17 +43,18 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (!isOwner(req)) return json({ error: "Not signed in" }, 401);
-  const body = (await req.json().catch(() => ({}))) as Record<string, string>;
+  const body = (await req.json().catch(() => ({}))) as Record<string, any>;
   try {
     if (body.action === "step") return await step(req, body.id || "");
     return await start(req, body);
   } catch (e) { return json({ error: errMsg(e) }, 400); }
 }
 
-async function start(_req: Request, body: Record<string, string>) {
+async function start(_req: Request, body: Record<string, any>) {
   waitUntil(cleanup().catch(() => 0));
-  const { ipaUrl, bundleId, name, version } = body;
-  if (!ipaUrl || !blobHost.test(ipaUrl) || !bundleId) return json({ error: "Upload an IPA first" }, 400);
+  const testApp = body.testApp === true || (body.testApp as unknown) === "true";
+  const { ipaUrl, bundleId, name, version } = testApp ? { ipaUrl: TEST_IPA_URL, bundleId: "com.geegeekoby.assigntest", name: "Assign Test", version: "1" } : body;
+  if (!ipaUrl || !(testApp || blobHost.test(ipaUrl)) || !bundleId) return json({ error: "Upload an IPA first" }, 400);
   const sid = reqSid(_req);
   if (!sid) return json({ error: "This page is out of date. Reload it, register this iPhone and sign in to your Apple ID again." }, 400);
   const [apple, device] = await Promise.all([loadState<any>(appleKey(sid)), loadState<any>(deviceKey(sid))]);
@@ -59,7 +62,7 @@ async function start(_req: Request, body: Record<string, string>) {
   if (!device) return json({ error: "Install the device-ID profile first" }, 400);
   if (!process.env.GITHUB_DISPATCH_TOKEN) return json({ error: "GITHUB_DISPATCH_TOKEN is not set in Vercel, so signing can't start." }, 503);
   const id = randomId();
-  const job: Job = { status: "preparing", step: "device", created: Date.now(), ipaUrl, reqBundleId: bundleId, bundleId: teamBundleId(bundleId, apple.team.teamId), name: name || "App", version: version || "1.0", sid,
+  const job: Job = { status: "preparing", step: "device", created: Date.now(), ipaUrl, reqBundleId: bundleId, bundleId: teamBundleId(bundleId, apple.team.teamId), name: name || "App", version: version || "1.0", sid, ...(testApp ? { testApp: true } : {}),
     deviceLabel: (device.product || "iPhone") + (device.version ? ", iOS build " + device.version : "") + ", UDID ending " + String(device.udid).slice(-6) };
   await saveState("job-" + id, job);
   console.log("[sign] job started");

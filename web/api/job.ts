@@ -5,7 +5,7 @@ import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { json, errMsg, origin } from "./_lib/http.js";
 import { loadState, saveState } from "./_lib/store.js";
 import { runnerToken, safeEqual, randomId } from "./_lib/crypto.js";
-import { probeIpaUrl, manifestItems } from "./_lib/serving.js";
+import { probeIpaUrl, manifestItems, ownDomainIpaUrl } from "./_lib/serving.js";
 import { decideRunnerPost } from "./_lib/runnerpost.js";
 
 const authed = (req: Request, id: string) => {
@@ -46,7 +46,14 @@ export async function POST(req: Request) {
     if (bad) { await saveState("job-" + id, { ...rest, status: "failed", error: "The signed app was built but " + bad + ".", runUrl: b.runUrl, report }); return json({ ok: true }); }
     const manifest = plist.build(manifestItems({ ipaUrl: decision.url, base: origin(req), bundleId: job.bundleId, version: b.bundleVersion || job.version, title: job.name }) as any);
     const m = await put("signed/" + id + "/" + randomId(8) + "/manifest.plist", manifest, { access: "public", addRandomSuffix: false, contentType: "text/xml", cacheControlMaxAge: 60 });
-    await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, report, downloadUrl: decision.url, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url) });
+    // Second route: the same IPA from this site's own domain. Only offered if it really serves plain, complete bytes.
+    let altInstallUrl: string | undefined;
+    const own = ownDomainIpaUrl(decision.url, origin(req));
+    if (own && !(await probeIpaUrl(own, typeof b.bytes === "number" ? b.bytes : undefined))) {
+      const m2 = await put("signed/" + id + "/" + randomId(8) + "/manifest.plist", plist.build(manifestItems({ ipaUrl: own, base: origin(req), bundleId: job.bundleId, version: b.bundleVersion || job.version, title: job.name }) as any), { access: "public", addRandomSuffix: false, contentType: "text/xml", cacheControlMaxAge: 60 });
+      altInstallUrl = "itms-services://?action=download-manifest&url=" + encodeURIComponent(m2.url);
+    }
+    await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, report, downloadUrl: decision.url, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url), altInstallUrl });
     return json({ ok: true });
   } catch (e) { return json({ error: errMsg(e) }, 500); }
 }

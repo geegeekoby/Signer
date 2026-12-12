@@ -35,6 +35,10 @@
   "buildCommand": "npm run build",
   "rewrites": [
     {
+      "source": "/ipa/:id/:rand/app.ipa",
+      "destination": "https://ncehpqs02jn8fa9f.public.blob.vercel-storage.com/signed/:id/:rand/app.ipa"
+    },
+    {
       "source": "/dns-query",
       "destination": "/api/dns-query"
     },

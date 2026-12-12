@@ -24,7 +24,7 @@ async function refresh() {
   $("ai").textContent = S.apple ? "Signed in as " + S.apple.appleID + " · " + S.apple.team + (S.apple.free ? " (free account: 7-day apps)" : "") : "";
   $("s2").classList.toggle("done", !!S.apple); $("af").classList.toggle("hide", !!S.apple); $("lo").classList.toggle("hide", !S.apple);
   if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: the GITHUB_DISPATCH_TOKEN environment variable is missing from the Production environment of the signer-web project in Vercel. Add it there, then redeploy.";
-  $("sb").disabled = !(S.device && S.apple && meta);
+  $("sb").disabled = !(S.device && S.apple && (meta || $("tst").checked));
 }
 $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; if (new URLSearchParams(location.search).get("udid")) { history.replaceState(null, "", "/"); }
 refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };
@@ -88,6 +88,7 @@ function parsePlist(u) {
       default: return null; } };
   return obj(top);
 }
+$("tst").onchange = () => { $("ipa").disabled = $("tst").checked; $("meta").textContent = $("tst").checked ? "Assign Test · com.geegeekoby.assigntest · tiny hello-world app" : ""; $("sb").textContent = $("tst").checked ? "Sign test app" : "Upload & sign"; refresh(); };
 $("ipa").onchange = async () => {
   meta = null; $("meta").textContent = ""; $("se").textContent = ""; const f = $("ipa").files[0]; if (!f) return refresh();
   try { const i = await readInfo(f); meta = { bundleId: i.CFBundleIdentifier, name: i.CFBundleDisplayName || i.CFBundleName || "App", version: i.CFBundleVersion || i.CFBundleShortVersionString || "1.0" };
@@ -98,13 +99,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isNet = (e) => e instanceof TypeError || /load failed|failed to fetch|network connection|networkerror/i.test(String(e && e.message));
 const post = (body) => api("/api/sign", { method: "POST", body: JSON.stringify(body) });
 $("sb").onclick = async () => {
-  const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("dl").classList.add("hide"); $("hint").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
+  const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("inst2").classList.add("hide"); $("dl").classList.add("hide"); $("hint").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
   try {
-    $("st").textContent = "Uploading…";
-    const b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage });
+    const testApp = $("tst").checked; let b = { url: "" };
+    if (!testApp) { $("st").textContent = "Uploading…";
+      b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage }); }
     $("pr").classList.add("hide");
     let s, tries = 0;
-    for (;;) { try { s = await post({ action: "start", ipaUrl: b.url, ...meta }); break; } catch (e) { if (isNet(e) && ++tries < 4) { await sleep(1500); continue; } throw e; } }
+    for (;;) { try { s = await post(testApp ? { action: "start", testApp: true } : { action: "start", ipaUrl: b.url, ...meta }); break; } catch (e) { if (isNet(e) && ++tries < 4) { await sleep(1500); continue; } throw e; } }
     const id = s.id; let netFails = 0, soft = 0;
     // Apple work runs as short steps; if the connection drops, ask where the job got to and carry on.
     while (s.status === "preparing") {
@@ -127,6 +129,7 @@ $("sb").onclick = async () => {
       if (s.status === "done") {
         $("st").textContent = "Signed as " + s.bundleId + (s.deviceLabel ? " for " + s.deviceLabel : "") + ". Tap Install, then check your home screen. (If that isn't the iPhone you're holding, tap “Install device-ID profile” on this iPhone and sign again.)";
         $("inst").href = s.installUrl; $("inst").classList.remove("hide");
+        if (s.altInstallUrl) { $("inst2").href = s.altInstallUrl; $("inst2").classList.remove("hide"); }
         if (s.downloadUrl) { $("dl").href = s.downloadUrl; $("dl").classList.remove("hide"); }
         $("hint").textContent = "If iOS says “Unable to Install”: apps signed with a free Apple ID often can't be installed over the air. Download the signed IPA and open it in an on-device installer instead. Then trust the developer in Settings › General › VPN & Device Management (turn Assign Shield off while you do, because it blocks the check), and turn on Settings › Privacy & Security › Developer Mode.";
         $("hint").classList.remove("hide"); return; }

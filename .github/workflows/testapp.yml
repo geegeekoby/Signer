@@ -4,7 +4,7 @@ name: Test app
 # Assign Web's "sign the test app" option downloads it and sends it through the same signing and install pipeline as any other IPA.
 on:
   push:
-    branches: [main, feat/test-app]
+    branches: [main]
     paths: ['testapp/**', '.github/workflows/testapp.yml']
   workflow_dispatch:
 
