@@ -8,3 +8,7 @@ cert.json
 _build
 _stage
 __pycache__/
+
+# idevice build (scripts/build-idevice.sh)
+IDeviceKitten/IDevice.xcframework/
+.idevice-src/
