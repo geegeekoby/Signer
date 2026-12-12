@@ -13,6 +13,7 @@ import Zsign
 struct CertificatesInfoView: View {
 	@Environment(\.dismiss) var dismiss
 	@State var data: Certificate?
+	@State private var _isExporting = false
 	
 	var cert: CertificatePair
 	
@@ -35,6 +36,11 @@ struct CertificatesInfoView: View {
 				}
 				
 				Section {
+					if (cert.nickname ?? "").hasPrefix("Apple ID") {
+						Button(.localized("Export as .p12"), systemImage: "square.and.arrow.up.on.square") {
+							_isExporting = true
+						}
+					}
 					Button(.localized("Open in Files"), systemImage: "folder") {
 						UIApplication.open(Storage.shared.getUuidDirectory(for: cert)!.toSharedDocumentsURL()!)
 					}
@@ -43,6 +49,9 @@ struct CertificatesInfoView: View {
 			.toolbar {
 				NBToolbarButton(role: .close)
 			}
+		}
+		.sheet(isPresented: $_isExporting) {
+			ExportP12View(cert: cert)
 		}
 		.onAppear {
 			data = Storage.shared.getProvisionFileDecoded(for: cert)

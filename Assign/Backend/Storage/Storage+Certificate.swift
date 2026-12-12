@@ -85,7 +85,10 @@ extension Storage {
 			return nil
 		}
 		
-		return FileManager.default.getPath(in: url, for: type.rawValue)
+		if let found = FileManager.default.getPath(in: url, for: type.rawValue) { return found }
+		// Apple ID signing stores its private key as key.pem (it isn't a PKCS#12).
+		if type == .certificate { return FileManager.default.getPath(in: url, for: "pem") }
+		return nil
 	}
 	
 	func getProvisionFileDecoded(for cert: CertificatePair) -> Certificate? {

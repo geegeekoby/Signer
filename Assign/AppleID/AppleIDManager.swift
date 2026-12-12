@@ -191,7 +191,7 @@ final class AppleIDManager: ObservableObject {
 		try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
 		defer { try? FileManager.default.removeItem(at: tmp) }
 		// zsign accepts a PEM private key in place of a .p12 and picks the matching cert from the profile.
-		let keyURL = tmp.appendingPathComponent("key.p12")
+		let keyURL = tmp.appendingPathComponent("key.pem")
 		let profileURL = tmp.appendingPathComponent("profile.mobileprovision")
 		try Data(CSRBuilder.pem(keyDER, label: "RSA PRIVATE KEY").utf8).write(to: keyURL, options: .completeFileProtection)
 		try profile.write(to: profileURL)
