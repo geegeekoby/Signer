@@ -56,7 +56,7 @@ struct DirectInstallSetupView: View {
 				_step(3, title: String.localized("Loopback VPN"), done: manager.vpn.isReady, systemImage: "network") {
 					_vpn()
 				}
-				_autoRefresh()
+				_autoRefreshCard()
 				_refreshList()
 			}
 			.padding()
@@ -179,7 +179,7 @@ struct DirectInstallSetupView: View {
 		}
 	}
 
-	@ViewBuilder private func _autoRefresh() -> some View {
+	@ViewBuilder private func _autoRefreshCard() -> some View {
 		AssignSectionTitle(title: String.localized("Automatic refresh"), systemImage: "arrow.triangle.2.circlepath")
 		AssignCard {
 			Toggle(String.localized("Refresh apps automatically"), isOn: $autoRefresh)

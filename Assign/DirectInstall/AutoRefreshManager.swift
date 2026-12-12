@@ -9,6 +9,7 @@
 
 import SwiftUI
 import UIKit
+import IDeviceSwift
 import UserNotifications
 #if !targetEnvironment(macCatalyst)
 import BackgroundTasks
@@ -118,7 +119,7 @@ final class AutoRefreshManager: ObservableObject {
 		if close {
 			// iOS has no "close this app" call; hand the screen back to Shortcuts instead.
 			try? await Task.sleep(nanoseconds: 1_500_000_000)
-			if let url = URL(string: "shortcuts://") { UIApplication.shared.open(url) }
+			if let url = URL(string: "shortcuts://") { _ = await UIApplication.shared.open(url) }
 		}
 	}
 
