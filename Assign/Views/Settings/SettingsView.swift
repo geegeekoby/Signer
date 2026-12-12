@@ -37,6 +37,14 @@ struct SettingsView: View {
 					Text(.localized("Certificates you own, Apple ID signing, and apps that run inside Assign."))
 				}
 				
+				NBSection(.localized("Protection")) {
+					NavigationLink(destination: ShieldView()) {
+						_label(.localized("Assign Shield"), "checkmark.shield.fill")
+					}
+				} footer: {
+					Text(.localized("A DNS profile that stops Apple revoking your signed apps."))
+				}
+				
 				NBSection(.localized("Signing & Install")) {
 					NavigationLink(destination: ConfigurationView()) {
 						_label(.localized("Signing Defaults"), "signature")

@@ -49,3 +49,9 @@ iPhone Safari ──► Vercel (web/api/*)  ──► Apple GrandSlam + develope
 * Assign revokes only development certs it created (machine name starting "Assign") when Apple's cert limit is hit.
 
 Protocol code in `api/_lib/{gsa,anisette,dev}.ts` is ported from Impactor (MPL-2.0) and is also available under MPL-2.0.
+
+## Assign Shield (DNS profile)
+
+`/dns-query` is an RFC 8484 DNS-over-HTTPS endpoint that blocks Apple's certificate-revocation hosts and forwards everything else
+(Cloudflare, then Google). `/shield.mobileconfig` and `/shield-updates.mobileconfig` are the iPhone profiles. All four are public.
+The block list, reasoning, environment variables and Hobby-plan usage notes are in `docs/ASSIGN_SHIELD.md`.
