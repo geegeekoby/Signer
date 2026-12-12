@@ -55,6 +55,9 @@ struct SettingsView: View {
 					NavigationLink(destination: DirectInstallSetupView()) {
 						_label(.localized("On-device install"), "iphone.and.arrow.forward")
 					}
+					NavigationLink(destination: SignForDeviceView()) {
+						_label(.localized("Sign for another device"), "iphone.gen3.radiowaves.left.and.right")
+					}
 					NavigationLink(destination: ArchiveView()) {
 						_label(.localized("Archive & Compression"), "archivebox.fill")
 					}

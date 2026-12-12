@@ -113,6 +113,13 @@ final class AppleIDManager: ObservableObject {
 		return (dev, stored)
 	}
 
+	/// Devices already registered on the signed-in team.
+	func registeredDevices() async throws -> [DevDevice] {
+		let (dev, stored) = try await developerClient()
+		guard let teamID = stored.teamID else { throw AppleIDError.noTeam }
+		return try await dev.listDevices(teamID: teamID)
+	}
+
 	/// Reuses Assign's development certificate for the team if Apple still lists it, otherwise makes a new one.
 	private func ensureCertificateKey(dev: DeveloperServicesClient, teamID: String) async throws -> Data {
 		let account = "key.\(teamID)"
@@ -146,15 +153,21 @@ final class AppleIDManager: ObservableObject {
 
 	/// Prepares a certificate + provisioning profile for one app and registers it with Assign's certificate store.
 	/// - Parameter exactIdentifier: use the identifier as-is (used for Assign's own App ID in host mode).
-	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false) async throws -> AppleIDSigningIdentity {
+	/// - Parameter targetDevice: when set, that device is registered on the team instead of this one (sign-only flow).
+	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false, targetDevice: (name: String, udid: String)? = nil) async throws -> AppleIDSigningIdentity {
 		defer { status = nil }
 		status = .localized("Contacting Apple…")
 		let (dev, stored) = try await developerClient()
 		guard let teamID = stored.teamID else { throw AppleIDError.noTeam }
 
-		status = .localized("Registering this device…")
-		guard let udid = DeviceUDID.resolve()?.udid else { throw AppleIDError.noUDID }
-		try await dev.ensureDevice(teamID: teamID, name: UIDevice.current.name, udid: udid)
+		if let targetDevice {
+			status = .localized("Registering the other iPhone…")
+			try await dev.ensureDevice(teamID: teamID, name: targetDevice.name, udid: targetDevice.udid)
+		} else {
+			status = .localized("Registering this device…")
+			guard let udid = DeviceUDID.resolve()?.udid else { throw AppleIDError.noUDID }
+			try await dev.ensureDevice(teamID: teamID, name: UIDevice.current.name, udid: udid)
+		}
 
 		status = .localized("Preparing certificate…")
 		let keyDER = try await ensureCertificateKey(dev: dev, teamID: teamID)

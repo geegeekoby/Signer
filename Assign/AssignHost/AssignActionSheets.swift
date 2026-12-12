@@ -13,6 +13,7 @@ final class AssignActionPresenter: ObservableObject {
 	static let shared = AssignActionPresenter()
 	@Published var appleIDApp: AnyApp?
 	@Published var runApp: AnyApp?
+	@Published var signForDeviceApp: AnyApp?
 }
 
 struct AppleIDSignSheet: View {

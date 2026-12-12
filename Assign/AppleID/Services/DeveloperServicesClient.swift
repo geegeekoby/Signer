@@ -14,6 +14,11 @@ import Foundation
 
 struct DevTeam: Hashable { let teamID: String; let name: String; let type: String; let isFree: Bool }
 struct DevCert { let serial: String; let machineName: String?; let content: Data? }
+struct DevDevice: Hashable, Identifiable {
+	let name: String
+	let udid: String
+	var id: String { udid.lowercased() }
+}
 struct DevAppID { let appIDID: String; let identifier: String }
 
 final class DeveloperServicesClient {
@@ -59,6 +64,14 @@ final class DeveloperServicesClient {
 		return ((res["teams"] as? [[String: Any]]) ?? []).compactMap {
 			guard let id = $0["teamId"] as? String else { return nil }
 			return DevTeam(teamID: id, name: ($0["name"] as? String) ?? id, type: ($0["type"] as? String) ?? "", isFree: ($0["xcodeFreeOnly"] as? Bool) ?? false)
+		}
+	}
+
+	func listDevices(teamID: String) async throws -> [DevDevice] {
+		let res = try await send("ios/listDevices.action", ["teamId": teamID])
+		return ((res["devices"] as? [[String: Any]]) ?? []).compactMap {
+			guard let udid = $0["deviceNumber"] as? String else { return nil }
+			return DevDevice(name: ($0["name"] as? String) ?? udid, udid: udid)
 		}
 	}
 

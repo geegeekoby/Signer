@@ -214,6 +214,9 @@ extension LibraryCellView {
 		Button(.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
 			DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
 		}
+		Button(.localized("Sign for another device"), systemImage: "iphone.gen3.radiowaves.left.and.right") {
+			AssignActionPresenter.shared.signForDeviceApp = AnyApp(base: app)
+		}
 		Button(.localized("Run in Assign"), systemImage: "play.rectangle") {
 			AssignActionPresenter.shared.runApp = AnyApp(base: app)
 		}
