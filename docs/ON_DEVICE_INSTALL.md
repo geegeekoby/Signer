@@ -34,3 +34,33 @@ so Assign can't ship its own VPN; it relies on one of the apps above.
 ## Building
 `scripts/build-idevice.sh` builds idevice (MIT) at a pinned commit for `aarch64-apple-ios` into
 `IDeviceKitten/IDevice.xcframework` (CI caches it). Run it before `make iphoneos`.
+
+## Automatic refresh
+- **When Assign opens or returns to the front** (Settings > On-device install > Automatic refresh, on by default): if the
+  loopback VPN and pairing are ready and you're signed in to your Apple ID, every tracked app whose profile expires within
+  2 days is refreshed without asking. Assign itself goes last (its expiry is read from its own embedded profile). A small
+  banner shows progress. Each app is tried at most once per 12 hours. If the VPN isn't up yet, Assign waits up to 20 seconds.
+- **Sign-in needed:** unattended runs never wait for a 2FA code. If Apple asks for one, Assign posts a notification instead.
+- **Background:** a best-effort BGAppRefreshTask (`com.geegeekoby.assign.autoRefresh`) refreshes if the VPN happens to be on,
+  otherwise it posts a reminder. iOS decides if and when it runs, so don't rely on it.
+- **URL:** `assign://refresh` refreshes everything that is due; `assign://refresh?all=1` refreshes every tracked app;
+  add `close=1` (for example `assign://refresh?close=1`) to hand the screen back to Shortcuts afterwards (iOS has no "close app" call).
+  It waits up to 45 seconds for the VPN and shows "Done" in the banner when finished.
+
+## Shortcuts automation (turn the VPN on for you)
+Assign can't switch another app's VPN on, but Shortcuts can. The same guide is in Settings > On-device install > Automatic refresh.
+1. Shortcuts > Automation > New Automation > **Time of Day**. Pick a time you're usually awake and unlocked, **Repeat: Daily**
+   (Shortcuts offers Daily, Weekly and Monthly, not "every 5 days"; Assign only does work when something has under 2 days left),
+   then **Run Immediately**.
+2. **Set VPN** > Connect > LocalDevVPN.
+3. **Open URLs** > `assign://refresh` (the app has a copy button).
+4. **Wait** 60 seconds.
+5. **Set VPN** > Disconnect > LocalDevVPN.
+6. Turn off Notify When Run.
+
+Simpler alternative: automation **App > Assign > Is Opened** with only *Set VPN > Connect > LocalDevVPN*, Run Immediately.
+Assign waits up to 20 seconds for the VPN and refreshes on its own.
+
+Not verified on a device: that LocalDevVPN appears in Shortcuts' Set VPN list (other sideloaders report it does), that the
+shortcut keeps running its Wait and Disconnect steps while Assign is in front, and that an automation can open Assign while
+the iPhone is locked (it generally can't).

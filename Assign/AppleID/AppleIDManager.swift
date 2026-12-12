@@ -36,6 +36,8 @@ final class AppleIDManager: ObservableObject {
 	@Published private(set) var signedInAppleID: String?
 	@Published private(set) var teamName: String?
 	@Published var status: String?
+	/// True during unattended refreshes: never wait for a 2FA code nobody will see.
+	var unattended = false
 	@Published var pendingTwoFactor: TwoFactorRequest?
 	private var twoFactorContinuation: CheckedContinuation<TwoFactorAction, Error>?
 
@@ -80,6 +82,7 @@ final class AppleIDManager: ObservableObject {
 
 	// MARK: 2FA bridge to the UI
 	private func askForTwoFactor(_ request: TwoFactorRequest) async throws -> TwoFactorAction {
+		if unattended { throw AppleIDError.twoFactorRequired }
 		try await withCheckedThrowingContinuation { cont in
 			self.twoFactorContinuation = cont
 			self.pendingTwoFactor = request

@@ -71,6 +71,13 @@ final class DirectInstallManager: ObservableObject {
 		}
 	}
 
+	/// Checks the loopback VPN now and returns the result.
+	func checkVPNNow() async -> LoopbackVPNStatus {
+		let status = await Task.detached { LoopbackVPN.check() }.value
+		vpn = status
+		return status
+	}
+
 	// MARK: Pairing (iOS 27 self-pairing)
 	func startSelfPairing() {
 		guard !isPairing else { return }
@@ -232,15 +239,23 @@ final class DirectInstallManager: ObservableObject {
 		guard let signed = _newestSigned(identifier: identity.bundleIdentifier) else {
 			throw DirectInstallError.message(.localized("Signing finished but Assign couldn't find the signed copy."))
 		}
-		remember(DirectRefreshRecord(
+		let previous = records.first(where: { $0.bundleIdentifier == identity.bundleIdentifier })
+		let fresh = DirectRefreshRecord(
 			bundleIdentifier: identity.bundleIdentifier,
 			originalIdentifier: original,
 			name: app.name ?? identity.bundleIdentifier,
 			sourceUUID: app.isSigned ? nil : app.uuid,
 			installedAt: Date(),
 			isAssign: isAssign
-		))
-		try await install(signed, viewModel: viewModel)
+		)
+		// Assign can be closed by iOS part-way through replacing itself, so record it first and undo on failure.
+		remember(fresh)
+		do {
+			try await install(signed, viewModel: viewModel)
+		} catch {
+			if let previous { remember(previous) } else { forget(fresh) }
+			throw error
+		}
 	}
 
 	/// Re-signs and reinstalls one remembered app.

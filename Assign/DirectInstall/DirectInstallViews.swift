@@ -31,6 +31,7 @@ struct DirectInstallSetupView: View {
 	@ObservedObject private var manager = DirectInstallManager.shared
 	@State private var importing = false
 	@State private var importError: String?
+	@AppStorage(AutoRefreshManager.enabledKey) private var autoRefresh = true
 
 	var body: some View {
 		ScrollView {
@@ -55,6 +56,7 @@ struct DirectInstallSetupView: View {
 				_step(3, title: String.localized("Loopback VPN"), done: manager.vpn.isReady, systemImage: "network") {
 					_vpn()
 				}
+				_autoRefresh()
 				_refreshList()
 			}
 			.padding()
@@ -174,6 +176,21 @@ struct DirectInstallSetupView: View {
 			.buttonStyle(AssignPillButtonStyle())
 			Button(String.localized("Check again")) { manager.refreshVPN() }
 				.buttonStyle(AssignPillButtonStyle(prominent: false))
+		}
+	}
+
+	@ViewBuilder private func _autoRefresh() -> some View {
+		AssignSectionTitle(title: String.localized("Automatic refresh"), systemImage: "arrow.triangle.2.circlepath")
+		AssignCard {
+			Toggle(String.localized("Refresh apps automatically"), isOn: $autoRefresh)
+				.onChange(of: autoRefresh) { on in
+					if on { AutoRefreshManager.shared.scheduleBackground() }
+				}
+			Text(String.localized("When Assign opens and the VPN and pairing are ready, apps with under 2 days left are refreshed without asking, Assign itself last. Each app is tried at most once every 12 hours. If Apple needs a new 2FA code, you get a notification instead."))
+				.font(.footnote).foregroundStyle(.secondary)
+			NavigationLink(destination: ShortcutsGuideView()) {
+				Label(String.localized("Turn the VPN on with Shortcuts"), systemImage: "bolt.badge.clock")
+			}
 		}
 	}
 
