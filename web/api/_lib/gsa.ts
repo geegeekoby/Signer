@@ -3,6 +3,7 @@
 // Passwords are used only in memory for the SRP exchange and are never logged or stored.
 import crypto from "node:crypto";
 import * as plist from "plist";
+import { parseLoosePlist } from "./plistx.js";
 import { appleFetch } from "./appletls.js";
 import { anisetteHeaders, clientInfoHeader } from "./anisette.js";
 
@@ -22,7 +23,7 @@ async function gsaPost(request: Record<string, unknown>) {
     body: plist.build({ Header: { Version: "1.0.1" }, Request: request } as any),
   });
   if (!res.ok) throw new AppleError(res.status, "Apple sign-in request failed (HTTP " + res.status + ")");
-  const d = plist.parse(await res.text()) as any;
+  const d = parseLoosePlist(await res.text(), "Apple's sign-in reply") as any;
   return d.Response as Record<string, any>;
 }
 function checkStatus(r: Record<string, any>, step = "gsa") {
@@ -47,7 +48,7 @@ export async function srpLogin(rawUser: string, password: string): Promise<Login
   const res = await gsaPost({ M1, c, cpd, o: "complete", u: user });
   checkStatus(res, "complete sp=" + (init.sp || "s2k"));
   if (!res.M2 || !bytes(res.M2, "M2").equals(M2)) throw new AppleError(-1, "Server proof did not verify");
-  const spd = plist.parse(decryptSpd(K, res.spd).toString("utf8")) as Spd;
+  const spd = parseLoosePlist(decryptSpd(K, res.spd), "Apple's account data") as Spd;
   spd.appleId ||= user;
   const st = res.Status || {};
   if (st.au === "trustedDeviceSecondaryAuth") return { state: "device2fa", spd };
@@ -84,7 +85,7 @@ export async function sendSMS(id: Identity, phoneId: number) {
 }
 export async function verifyDeviceCode(id: Identity, code: string) {
   const r = await appleFetch("https://gsa.apple.com/grandslam/GsService2/validate", { headers: { ...(await tfHeaders(id, false)), "security-code": code } });
-  let d: any; try { d = plist.parse(await r.text()); } catch { throw new AppleError(-1, "That verification code was not accepted."); }
+  let d: any; try { d = parseLoosePlist(await r.text(), "Apple's code check"); } catch { throw new AppleError(-1, "That verification code was not accepted."); }
   checkStatus(d);
 }
 export async function verifySMSCode(id: Identity, phoneId: number, code: string) {
@@ -103,7 +104,7 @@ export async function appToken(app: string, s: GsaSession): Promise<string> {
   if (et.subarray(0, 3).toString() !== "XYZ") throw new AppleError(-1, "Unknown app token format");
   const iv = et.subarray(3, 19), body = et.subarray(19), tag = body.subarray(body.length - 16), ct = body.subarray(0, body.length - 16);
   const d = crypto.createDecipheriv("aes-256-gcm", sk, iv); d.setAAD(Buffer.from("XYZ")); d.setAuthTag(tag);
-  const dict = plist.parse(Buffer.concat([d.update(ct), d.final()]).toString("utf8")) as any;
+  const dict = parseLoosePlist(Buffer.concat([d.update(ct), d.final()]), "Apple's app token") as any;
   const token = dict?.t?.[app]?.token;
   if (!token) throw new AppleError(-1, "Apple returned no app token");
   return token;
