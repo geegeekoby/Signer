@@ -88,6 +88,13 @@ NSData *AssignCreatePKCS12(NSData *privateKeyFile, NSData *provision, NSString *
 							NID_pbe_WithSHA1And3_Key_TripleDES_CBC, NID_pbe_WithSHA1And3_Key_TripleDES_CBC,
 							2048, -1, 0);
 		if (!p12) failure = @"OpenSSL couldn't create the .p12 file.";
+		// PKCS12_create with mac_iter -1 writes no MAC, and Assign's import check (PKCS12_verify_mac) then
+		// rejects the file whatever the password. Add a standard SHA-1 MAC with 2048 iterations.
+		if (p12 && PKCS12_set_mac(p12, password.UTF8String, -1, NULL, 0, 2048, EVP_sha1()) != 1) {
+			PKCS12_free(p12);
+			p12 = NULL;
+			failure = @"OpenSSL couldn't add the password check to the .p12 file.";
+		}
 	}
 
 	if (!failure) {
