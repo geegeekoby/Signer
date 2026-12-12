@@ -83,7 +83,7 @@ final class AppleIDManager: ObservableObject {
 	// MARK: 2FA bridge to the UI
 	private func askForTwoFactor(_ request: TwoFactorRequest) async throws -> TwoFactorAction {
 		if unattended { throw AppleIDError.twoFactorRequired }
-		try await withCheckedThrowingContinuation { cont in
+		return try await withCheckedThrowingContinuation { cont in
 			self.twoFactorContinuation = cont
 			self.pendingTwoFactor = request
 		}
