@@ -47,6 +47,15 @@ enum DeviceUDID {
 		return nil
 	}
 
+	/// Strict check for a UDID typed in by hand: 00008120-000C08382EB8201E (8 hex, dash, 16 hex) or the older 40 hex digits.
+	/// Returns the upper-cased UDID, or nil when it doesn't match.
+	static func normalised(_ s: String) -> String? {
+		let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+		let pattern = "^([0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})$"
+		guard t.range(of: pattern, options: .regularExpression) != nil else { return nil }
+		return t.uppercased()
+	}
+
 	static func isPlausible(_ s: String) -> Bool {
 		let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
 		let hex = CharacterSet(charactersIn: "0123456789abcdefABCDEF-")

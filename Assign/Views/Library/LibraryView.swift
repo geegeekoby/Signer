@@ -247,6 +247,9 @@ struct LibraryView: View {
 			.sheet(item: $_actionPresenter.appleIDApp) { app in
 				AppleIDSignSheet(app: app.base)
 			}
+			.sheet(item: $_actionPresenter.signForDeviceApp) { app in
+				SignForDeviceSheet(app: app.base)
+			}
 			.sheet(item: $_actionPresenter.runApp) { app in
 				RunInAssignSheet(app: app.base)
 			}

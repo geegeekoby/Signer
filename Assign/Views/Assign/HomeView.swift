@@ -204,6 +204,12 @@ struct HomeView: View {
 				}
 				.buttonStyle(.plain)
 			}
+			NavigationLink {
+				SignForDeviceView()
+			} label: {
+				_tileLabel(.localized("Sign for another device"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+			}
+			.buttonStyle(.plain)
 		}
 	}
 
