@@ -12,7 +12,7 @@ async function refresh() {
   $("s1").classList.toggle("done", !!S.device);
   $("ai").textContent = S.apple ? "Signed in as " + S.apple.appleID + " · " + S.apple.team + (S.apple.free ? " (free account: 7-day apps)" : "") : "";
   $("s2").classList.toggle("done", !!S.apple); $("af").classList.toggle("hide", !!S.apple); $("lo").classList.toggle("hide", !S.apple);
-  if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: GITHUB_DISPATCH_TOKEN is missing in Vercel.";
+  if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: the GITHUB_DISPATCH_TOKEN environment variable is missing from the Production environment of the signer-web project in Vercel. Add it there, then redeploy.";
   $("sb").disabled = !(S.device && S.apple && meta);
 }
 $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };

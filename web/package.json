@@ -4,7 +4,8 @@
   "description": "",
   "scripts": {
     "typecheck": "tsc -p .",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs"
   },
   "keywords": [],
   "author": "",
