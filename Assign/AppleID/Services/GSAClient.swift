@@ -24,6 +24,7 @@ enum AppleIDError: Error, LocalizedError {
 	case noUDID
 	case noTeam
 	case developer(Int, String)
+	case twoFactorRequired
 
 	var errorDescription: String? {
 		switch self {
@@ -37,6 +38,7 @@ enum AppleIDError: Error, LocalizedError {
 		case .noUDID: return "Assign doesn't know this device's UDID yet. Import a pairing file or enter the UDID in Settings → Apple ID."
 		case .noTeam: return "This Apple ID has no developer team."
 		case .developer(let c, let m): return "Apple developer services error (\(c)): \(m)"
+		case .twoFactorRequired: return "Apple needs a verification code. Open Assign and sign in to your Apple ID again."
 		}
 	}
 }

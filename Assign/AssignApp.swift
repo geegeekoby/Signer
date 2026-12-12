@@ -24,12 +24,19 @@ struct AssignApp: App {
 			VStack {
 				DownloadHeaderView(downloadManager: downloadManager)
 					.transition(.move(edge: .top).combined(with: .opacity))
+				AutoRefreshBanner()
 				VariedTabbarView()
 					.environment(\.managedObjectContext, storage.context)
 					.onOpenURL(perform: _handleURL)
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
 			.animation(.smooth, value: downloadManager.manualDownloads.description)
+			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+				Task { await AutoRefreshManager.shared.runOnForeground() }
+			}
+			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+				AutoRefreshManager.shared.scheduleBackground()
+			}
 			.onReceive(NotificationCenter.default.publisher(for: .heartbeatInvalidHost)) { _ in
 				DispatchQueue.main.async {
 					UIAlertController.showAlertWithOk(
@@ -51,6 +58,16 @@ struct AssignApp: App {
 	
 	private func _handleURL(_ url: URL) {
 		if url.scheme == "assign" {
+			/// assign://refresh[?all=1][&close=1]: refresh due apps (or all tracked apps) now.
+			if url.host == "refresh" {
+				let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+				func flag(_ name: String) -> Bool {
+					["1", "true", "yes"].contains(items.first(where: { $0.name == name })?.value?.lowercased() ?? "")
+				}
+				let all = flag("all"), close = flag("close")
+				Task { await AutoRefreshManager.shared.handleURL(all: all, close: close) }
+				return
+			}
 			/// assign://import-certificate?p12=<base64>&mobileprovision=<base64>&password=<base64>
 			if url.host == "import-certificate" {
 				guard
@@ -157,6 +174,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
 		_createPipeline()
+		AutoRefreshManager.registerBackgroundTask()
 		_createDocumentsDirectories()
 		ResetView.clearWorkCache()
 		_addDefaultCertificates()
