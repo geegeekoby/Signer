@@ -8,6 +8,7 @@ async function refresh() {
   S = await api("/api/session");
   $("gate").classList.toggle("hide", S.owner); $("app").classList.toggle("hide", !S.owner);
   if (!S.owner) return;
+  if (!$("udidlink").dataset.t) api("/api/udid?token=1").then((x) => { $("udidlink").href = "/api/udid?t=" + encodeURIComponent(x.token); $("udidlink").dataset.t = "1"; }).catch(() => {});
   $("dev").textContent = S.device ? "UDID " + S.device.udid + " (" + (S.device.product || "") + ", iOS " + (S.device.version || "") + ")" : "Not registered yet.";
   $("s1").classList.toggle("done", !!S.device);
   $("ai").textContent = S.apple ? "Signed in as " + S.apple.appleID + " · " + S.apple.team + (S.apple.free ? " (free account: 7-day apps)" : "") : "";
@@ -15,7 +16,8 @@ async function refresh() {
   if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: the GITHUB_DISPATCH_TOKEN environment variable is missing from the Production environment of the signer-web project in Vercel. Add it there, then redeploy.";
   $("sb").disabled = !(S.device && S.apple && meta);
 }
-$("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };
+$("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; if (new URLSearchParams(location.search).get("udid")) { history.replaceState(null, "", "/"); }
+refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };
 $("out").onclick = async () => { await api("/api/session", { method: "DELETE" }); location.reload(); };
 $("lo").onclick = async () => { await api("/api/apple", { method: "POST", body: JSON.stringify({ action: "logout" }) }); refresh(); };
 $("ab").onclick = async () => {
