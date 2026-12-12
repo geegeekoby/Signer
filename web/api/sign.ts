@@ -8,6 +8,7 @@ import { randomId } from "./_lib/crypto.js";
 import { DevClient, makeKeyAndCSR, derToPem } from "./_lib/dev.js";
 import { runStep, STEP_LABELS, STEPS, teamBundleId, type Job } from "./_lib/signflow.js";
 import { NetStepError } from "./_lib/net.js";
+import { watchJob } from "./_lib/runwatch.js";
 
 export const maxDuration = 60;
 const blobHost = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/uploads\//;
@@ -21,6 +22,19 @@ export async function GET(req: Request) {
   const id = new URL(req.url).searchParams.get("id") || "";
   const job = /^[0-9a-f]{32}$/.test(id) ? await loadState<Job>("job-" + id) : null;
   if (!job) return json({ error: "Unknown job" }, 404);
+  // Signing runs on GitHub; if that run died or never started without calling back, say so now instead of waiting forever.
+  const err = await watchJob(job, id, process.env.GITHUB_REPO || "geegeekoby/Signer", process.env.GITHUB_DISPATCH_TOKEN);
+  if (err) {
+    const fresh = await loadState<Job>("job-" + id);
+    if (fresh && (fresh.status === "queued" || fresh.status === "signing")) { // the runner may have called back in the meantime
+      const { spec, running, ...rest } = fresh as any;
+      const failed: Job = { ...rest, status: "failed", error: err, failedStep: fresh.step };
+      await saveState("job-" + id, failed);
+      console.log("[sign] watchdog: " + err.slice(0, 200));
+      return json(view(id, failed));
+    }
+    if (fresh) return json(view(id, fresh));
+  }
   return json(view(id, job));
 }
 
@@ -67,7 +81,7 @@ async function step(req: Request, id: string) {
     });
     delete next.running;
     if (next.status === "queued") {
-      await saveState("job-" + id, next);
+      await saveState("job-" + id, { ...next, queuedAt: Date.now() });
       const repo = process.env.GITHUB_REPO || "geegeekoby/Signer";
       const r = await fetch("https://api.github.com/repos/" + repo + "/actions/workflows/web-sign.yml/dispatches", {
         method: "POST", signal: AbortSignal.timeout(15000),

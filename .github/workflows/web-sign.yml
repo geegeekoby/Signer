@@ -1,4 +1,5 @@
 name: Web sign
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Sign {0}', inputs.job_id) || format('Web sign ({0})', github.event_name) }}
 
 # Started only by the Assign web app (api/sign.ts) with a fine-grained token.
 # Inputs carry no secrets: the runner proves itself to the web app with HMAC(SIGNER_RUNNER_SECRET, job_id),
@@ -146,7 +147,7 @@ jobs:
             -d "$(jq -n --arg url "$URL" --arg run "$RUN" --argjson bytes "$SIZE" --arg ver "$(unzip -p out.ipa 'Payload/*.app/Info.plist' | python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read()).get("CFBundleVersion",""))')" --rawfile report verify.txt '{url:$url, runUrl:$run, bundleVersion:$ver, report:$report, bytes:$bytes}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
 
       - name: Report failure
-        if: failure()
+        if: failure() || cancelled()
         run: |
           [ -n "${TOKEN:-}" ] || exit 0
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

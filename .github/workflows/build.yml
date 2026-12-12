@@ -4,8 +4,10 @@ on:
   push:
     branches: [main, 'feature/**']
     tags: ['v*']
+    paths-ignore: ['web/**', '.github/workflows/web-sign.yml', '.github/scripts/**']
   pull_request:
     branches: [main]
+    paths-ignore: ['web/**', '.github/workflows/web-sign.yml', '.github/scripts/**']
   workflow_dispatch:
 
 permissions:
