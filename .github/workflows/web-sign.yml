@@ -37,6 +37,7 @@ jobs:
         working-directory: web
         run: |
           npm ci && npm run typecheck && npm test && npm run build
+          python3 ../.github/scripts/test_verify_ipa.py
           test -s public/app.js
           ! grep -q 'esm\.sh' public/app.js public/index.html
           # Every <script> must be closed with a real </script> tag, otherwise the browser never runs it.
@@ -56,6 +57,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/scripts, path: repo }
       - name: Check inputs
         env:
           JOB_ID: ${{ inputs.job_id }}
@@ -106,6 +109,16 @@ jobs:
           zsign -k key.pem -c cert.pem -m profile.mobileprovision -b "$(jq -r .bundleId spec.json)" -z 6 -o out.ipa app
           ls -la out.ipa
 
+      - name: Verify signed IPA
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/job"
+          # Checks profile (device, expiry, app id), certificate and entitlements the way installd will. Prints no secrets.
+          python3 "$GITHUB_WORKSPACE/repo/.github/scripts/verify_ipa.py" out.ipa cert.pem "$(jq -r '.udid // empty' spec.json)" > verify.txt 2>&1
+          rc=$?
+          sed -E 's/(iPhone|Apple) Developer: [^)]*\)/\1 Developer: (hidden)/' verify.txt
+          exit $rc
+
       - name: Upload signed IPA
         run: |
           set -euo pipefail
@@ -121,15 +134,18 @@ jobs:
           URL=$(node up.mjs | tail -1)
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-            -d "$(jq -n --arg url "$URL" --arg run "$RUN" '{url:$url, runUrl:$run}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
+            -d "$(jq -n --arg url "$URL" --arg run "$RUN" --arg ver "$(unzip -p out.ipa 'Payload/*.app/Info.plist' | python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read()).get("CFBundleVersion",""))')" --rawfile report verify.txt '{url:$url, runUrl:$run, bundleVersion:$ver, report:$report}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
 
       - name: Report failure
         if: failure()
         run: |
           [ -n "${TOKEN:-}" ] || exit 0
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          MSG="Signing failed on GitHub Actions — see the run log"
+          V="$RUNNER_TEMP/job/verify.txt"
+          if [ -s "$V" ] && grep -q '^FAIL' "$V"; then MSG="The signed app would be refused by iOS: $(sed -n '/^FAIL/,$p' "$V" | tail -n +2 | sed 's/^ *- //' | tr '\n' ';' | cut -c1-600)"; fi
           curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-            -d "$(jq -n --arg run "$RUN" '{error:"Signing failed on GitHub Actions — see the run log", runUrl:$run}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}" || true
+            -d "$(jq -n --arg run "$RUN" --arg msg "$MSG" '{error:$msg, runUrl:$run}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}" || true
 
       - name: Wipe
         if: always()

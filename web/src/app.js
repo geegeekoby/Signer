@@ -86,7 +86,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isNet = (e) => e instanceof TypeError || /load failed|failed to fetch|network connection|networkerror/i.test(String(e && e.message));
 const post = (body) => api("/api/sign", { method: "POST", body: JSON.stringify(body) });
 $("sb").onclick = async () => {
-  const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
+  const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("dl").classList.add("hide"); $("hint").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
   try {
     $("st").textContent = "Uploading…";
     const b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage });
@@ -112,8 +112,13 @@ $("sb").onclick = async () => {
     for (let n = 0; n < 120; n++) {
       await sleep(4000);
       try { s = await api("/api/sign?id=" + id); gone = 0; } catch (e) { if (isNet(e) && ++gone < 8) continue; throw e; }
-      if (s.status === "done") { $("st").textContent = "Signed as " + s.bundleId + ". Tap Install, then check your home screen."; $("inst").href = s.installUrl; $("inst").classList.remove("hide"); return; }
-      if (s.status === "failed") throw new Error(s.error || "Signing failed");
+      if (s.status === "done") {
+        $("st").textContent = "Signed as " + s.bundleId + ". Tap Install, then check your home screen.";
+        $("inst").href = s.installUrl; $("inst").classList.remove("hide");
+        if (s.downloadUrl) { $("dl").href = s.downloadUrl; $("dl").classList.remove("hide"); }
+        $("hint").textContent = "If iOS says “Unable to Install”: apps signed with a free Apple ID often can't be installed over the air. Download the signed IPA and open it in an on-device installer instead. Then trust the developer in Settings › General › VPN & Device Management (turn Assign Shield off while you do, because it blocks the check), and turn on Settings › Privacy & Security › Developer Mode.";
+        $("hint").classList.remove("hide"); return; }
+      if (s.status === "failed") throw new Error((s.error || "Signing failed") + (s.runUrl ? " (run: " + s.runUrl + ")" : ""));
       $("st").textContent = s.status === "signing" ? "Signing…" : "Waiting for a GitHub runner…";
     }
     throw new Error("Timed out waiting for the signing job");
