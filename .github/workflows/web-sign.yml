@@ -39,6 +39,7 @@ jobs:
         run: |
           npm ci && npm run typecheck && npm test && npm run build
           python3 ../.github/scripts/test_verify_ipa.py
+          python3 ../.github/scripts/test_pack_ipa.py
           test -s public/app.js
           ! grep -q 'esm\.sh' public/app.js public/index.html
           # Every <script> must be closed with a real </script> tag, otherwise the browser never runs it.
@@ -108,6 +109,10 @@ jobs:
             rm -rf app/Payload/*.app/PlugIns app/Payload/*.app/Extensions app/Payload/*.app/Watch app/Payload/*.app/com.apple.WatchPlaceholder
           fi
           zsign -k key.pem -c cert.pem -m profile.mobileprovision -b "$(jq -r .bundleId spec.json)" -z 6 -o out.ipa app
+          # zsign leaves the signed files as 0644 and writes a zip with no Unix modes; installd refuses an app whose executable isn't executable.
+          mv out.ipa zsign-out.ipa
+          python3 "$GITHUB_WORKSPACE/repo/.github/scripts/pack_ipa.py" app out.ipa
+          rm -f zsign-out.ipa
           ls -la out.ipa
 
       - name: Verify signed IPA

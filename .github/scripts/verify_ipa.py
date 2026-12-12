@@ -85,10 +85,81 @@ def check_entitlements(have, profile_ents):
         elif not value_allowed(k, v, profile_ents[k]): problems.append("entitlement value not allowed by profile: " + k)
     return problems
 
+APPLE_ROOT_URLS = ["https://www.apple.com/appleca/AppleIncRootCertificate.cer", "https://www.apple.com/certificateauthority/AppleRootCA-G3.cer"]
+
+def code_directory_and_cms(sl):
+    """(primary CodeDirectory bytes, CMS signature DER or None) of one Mach-O slice."""
+    ncmds = struct.unpack("<I", sl[16:20])[0]
+    off = 32 if struct.unpack("<I", sl[:4])[0] == 0xFEEDFACF else 28
+    cs = None
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", sl[off:off + 8])
+        if cmd == 0x1D: cs = struct.unpack("<II", sl[off + 8:off + 16])
+        off += size
+    if not cs: return None, None
+    blob = sl[cs[0]:cs[0] + cs[1]]
+    cd = cms = None
+    for i in range(struct.unpack(">I", blob[8:12])[0]):
+        typ, bo = struct.unpack(">II", blob[12 + 8*i: 20 + 8*i])
+        length = struct.unpack(">I", blob[bo + 4:bo + 8])[0]
+        if typ == 0: cd = blob[bo:bo + length]
+        elif typ == 0x10000: cms = blob[bo + 8:bo + length]
+    return cd, cms
+
+def fetch_apple_roots(tmp):
+    """Apple's roots as one PEM file (best effort: None if offline). APPLE_ROOTS_PEM overrides (tests)."""
+    if os.environ.get("APPLE_ROOTS_PEM"): return os.environ["APPLE_ROOTS_PEM"]
+    import urllib.request
+    pem = b""
+    for u in APPLE_ROOT_URLS:
+        try:
+            der = urllib.request.urlopen(u, timeout=15).read()
+            pem += subprocess.run(["openssl", "x509", "-inform", "DER"], input=der, capture_output=True).stdout
+        except Exception: pass
+    if not pem: return None
+    p = os.path.join(tmp, "apple-roots.pem"); open(p, "wb").write(pem); return p
+
+def check_cert_and_signature(cert_pem, team, main_slice, tmp, now=None):
+    """What installd's code-signature validation looks at beyond the profile: the leaf certificate (team, dates, code-signing use), the CMS
+    signature over the CodeDirectory, and the chain to Apple's root. Returns (report lines, error list)."""
+    rep, errs = [], []
+    txt = subprocess.run(["openssl", "x509", "-in", cert_pem, "-noout", "-text", "-subject", "-dates", "-nameopt", "RFC2253"], capture_output=True, text=True).stdout
+    sub = re.search(r"^subject=(.*)$", txt, re.M); sub = sub.group(1) if sub else ""
+    ou = re.search(r"OU=([A-Z0-9]{10})", sub)
+    if ou and team and ou.group(1) != team: errs.append("signing certificate belongs to team %s but the profile is for %s" % (ou.group(1), team))
+    nb = re.search(r"notBefore=(.*)", txt); na = re.search(r"notAfter=(.*)", txt)
+    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    try:
+        b = datetime.datetime.strptime(nb.group(1).strip(), "%b %d %H:%M:%S %Y GMT"); a = datetime.datetime.strptime(na.group(1).strip(), "%b %d %H:%M:%S %Y GMT")
+        rep.append("signing certificate valid %s .. %s UTC" % (b, a))
+        if now < b: errs.append("signing certificate isn't valid yet (starts %s UTC)" % b)
+        if now > a: errs.append("signing certificate has expired (%s UTC)" % a)
+    except Exception: pass
+    if "Code Signing" not in txt: errs.append("signing certificate isn't allowed to sign code (no Code Signing extended key usage)")
+    cd, cms = code_directory_and_cms(main_slice)
+    if cd is None or not cms: return rep + ["CMS signature: none found"], errs + ["the main binary has no CMS signature (only ad-hoc signed)"]
+    open(os.path.join(tmp, "cd.bin"), "wb").write(cd); open(os.path.join(tmp, "sig.der"), "wb").write(cms)
+    v = subprocess.run(["openssl", "cms", "-verify", "-noverify", "-binary", "-inform", "DER", "-in", os.path.join(tmp, "sig.der"), "-content", os.path.join(tmp, "cd.bin"), "-out", os.devnull], capture_output=True, text=True)
+    if v.returncode == 0: rep.append("CMS signature over the CodeDirectory: valid")
+    else: errs.append("the CMS signature doesn't match the CodeDirectory: " + v.stderr.strip()[:200])
+    chain = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-in", os.path.join(tmp, "sig.der"), "-print_certs"], capture_output=True, text=True).stdout
+    chain_path = os.path.join(tmp, "chain.pem"); open(chain_path, "w").write(chain)
+    names = re.findall(r"^subject=(.*)$", chain, re.M)
+    rep.append("certificates embedded in the signature: %d (%s)" % (len(names), "; ".join(re.sub(r".*CN=([^,]*).*", r"\1", n) for n in names)[:200]))
+    roots = fetch_apple_roots(tmp)
+    if roots is None: rep.append("chain to Apple root: not checked (couldn't download Apple's roots)")
+    else:
+        c = subprocess.run(["openssl", "verify", "-CAfile", roots, "-untrusted", chain_path, "-attime", str(int(now.replace(tzinfo=datetime.timezone.utc).timestamp())), cert_pem], capture_output=True, text=True)
+        if c.returncode == 0 and ": OK" in c.stdout: rep.append("chain to Apple root: OK")
+        else: rep.append("chain to Apple root: NOT VERIFIED (" + (c.stdout + c.stderr).strip().replace("\n", " ")[:200] + ")")  # informational: the phone has its own trust store
+    return rep, errs
+
 def main(ipa, cert_pem, udid=None):
     errors, report = [], []
     tmp = tempfile.mkdtemp()
-    with zipfile.ZipFile(ipa) as z: z.extractall(tmp)
+    with zipfile.ZipFile(ipa) as z:
+        z.extractall(tmp)
+        zmodes = {i.filename: (i.external_attr >> 16) & 0o7777 for i in z.infolist()}
     apps = glob.glob(os.path.join(tmp, "Payload", "*.app"))
     if len(apps) != 1: print("FAIL: expected one Payload/*.app"); return 1
     app = apps[0]
@@ -126,11 +197,14 @@ def main(ipa, cert_pem, udid=None):
             p = os.path.join(root, f)
             if os.path.islink(p) or not is_macho(p): continue
             rel = os.path.relpath(p, app)
+            zname = os.path.relpath(p, tmp).replace(os.sep, "/")
+            if not zmodes.get(zname, 0) & 0o111: errors.append("not marked executable in the IPA's zip (installd refuses an app whose executable has no x permission): " + rel)
             for sl in macho_slices(open(p, "rb").read()):
                 si = signature_info(sl)
                 if not si["signed"]: errors.append("unsigned binary: " + rel); continue
                 if si["team"] != team: errors.append("binary signed by another team (%s): %s" % (si["team"], rel))
                 if os.path.realpath(p) == main_exe:
+                    r2, e2 = check_cert_and_signature(cert_pem, team, sl, tmp); report += r2; errors += e2
                     report.append("main binary entitlements: " + ", ".join(sorted((si["entitlements"] or {}).keys())))
                     errors += check_entitlements(si["entitlements"], pents)
                 elif si["entitlements"]:
@@ -144,3 +218,4 @@ def main(ipa, cert_pem, udid=None):
 if __name__ == "__main__":
     if len(sys.argv) < 3: print(__doc__); sys.exit(2)
     sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
+
