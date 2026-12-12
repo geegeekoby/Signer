@@ -29,5 +29,8 @@ xhtbCS+SsvhESPBgOJ4V9T0mZyCKM2r3DYLP3uujL/lTaltkwGMzd/c6ByxW69oP
 IQ7aunMZT7XZNn/Bh1XZp5m5MkL72NVxnn6hUrcbvZNCJBIqxw8dtk2cXmPIS4AX
 UKqK1drk/NAJBzewdXUh
 -----END CERTIFICATE-----`;
-const agent = new Agent({ connect: { ca: [APPLE_ROOT_CA] } });
-export const appleFetch = (url: string, init: Record<string, any> = {}) => ufetch(url, { ...init, dispatcher: agent }) as unknown as Promise<Response>;
+import { stepFetch } from "./net.js";
+const agent = new Agent({ connect: { ca: [APPLE_ROOT_CA], timeout: 8000 } });
+/** Fetch from an Apple host. Failures throw "Couldn't reach <step> (<host>): <reason>" and nothing hangs longer than timeoutMs. */
+export const appleFetch = (url: string, init: Record<string, any> = {}, step = "Apple sign-in", timeoutMs = 15000) =>
+  stepFetch((u, i) => ufetch(u, { ...i, dispatcher: agent }) as unknown as Promise<Response>, url, step, timeoutMs, init);

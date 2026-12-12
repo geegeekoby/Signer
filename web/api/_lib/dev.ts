@@ -5,12 +5,13 @@ import * as plist from "plist";
 import forge from "node-forge";
 import { anisetteHeaders } from "./anisette.js";
 import { AppleError } from "./gsa.js";
+import { stepFetch } from "./net.js";
 
 export class DevClient {
   constructor(private adsid: string, private token: string) {}
   async send(path: string, body: Record<string, unknown> = {}): Promise<Record<string, any>> {
     const h = await anisetteHeaders({ clientInfo: true, appInfo: true });
-    const r = await fetch("https://developerservices2.apple.com/services/QH65B2/" + path, {
+    const r = await stepFetch(fetch as any, "https://developerservices2.apple.com/services/QH65B2/" + path, "Apple developer services", 25000, {
       method: "POST",
       headers: { ...h, "Content-Type": "text/x-xml-plist", Accept: "text/x-xml-plist", "Accept-Language": "en-us", "User-Agent": "Xcode",
         "X-Apple-I-Identity-Id": this.adsid, "X-Apple-GS-Token": this.token },
