@@ -15,7 +15,7 @@ export const STEP_LABELS: Record<Step, string> = {
 
 export type Job = {
   status: "preparing" | "queued" | "signing" | "done" | "failed";
-  step: Step; created: number; running?: number; queuedAt?: number; deviceLabel?: string;
+  step: Step; created: number; running?: number; queuedAt?: number; deviceLabel?: string; sid?: string;
   ipaUrl: string; reqBundleId: string; bundleId: string; name: string; version: string;
   appIdId?: string; error?: string; downloadUrl?: string; report?: string; failedStep?: Step; runUrl?: string; installUrl?: string; pathname?: string;
   spec?: Record<string, unknown>;

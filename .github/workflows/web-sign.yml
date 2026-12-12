@@ -44,7 +44,7 @@ jobs:
           ! grep -q 'esm\.sh' public/app.js public/index.html
           # Every <script> must be closed with a real </script> tag, otherwise the browser never runs it.
           ! grep -qF '\/script' public/index.html
-          grep -q '<script src="/app.js"' public/index.html
+          grep -q '<script src="/app.js?v=' public/index.html
       - name: Build zsign
         run: |
           sudo apt-get update -qq

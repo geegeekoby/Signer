@@ -9,6 +9,7 @@ import { DevClient, makeKeyAndCSR, derToPem } from "./_lib/dev.js";
 import { runStep, STEP_LABELS, STEPS, teamBundleId, type Job } from "./_lib/signflow.js";
 import { NetStepError } from "./_lib/net.js";
 import { watchJob } from "./_lib/runwatch.js";
+import { reqSid, sidOf, deviceKey, appleKey } from "./_lib/fresh.js";
 
 export const maxDuration = 60;
 const blobHost = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/uploads\//;
@@ -51,12 +52,14 @@ async function start(_req: Request, body: Record<string, string>) {
   waitUntil(cleanup().catch(() => 0));
   const { ipaUrl, bundleId, name, version } = body;
   if (!ipaUrl || !blobHost.test(ipaUrl) || !bundleId) return json({ error: "Upload an IPA first" }, 400);
-  const [apple, device] = await Promise.all([loadState<any>("apple"), loadState<any>("device")]);
+  const sid = reqSid(_req);
+  if (!sid) return json({ error: "This page is out of date. Reload it, register this iPhone and sign in to your Apple ID again." }, 400);
+  const [apple, device] = await Promise.all([loadState<any>(appleKey(sid)), loadState<any>(deviceKey(sid))]);
   if (!apple) return json({ error: "Sign in with your Apple ID first" }, 400);
   if (!device) return json({ error: "Install the device-ID profile first" }, 400);
   if (!process.env.GITHUB_DISPATCH_TOKEN) return json({ error: "GITHUB_DISPATCH_TOKEN is not set in Vercel, so signing can't start." }, 503);
   const id = randomId();
-  const job: Job = { status: "preparing", step: "device", created: Date.now(), ipaUrl, reqBundleId: bundleId, bundleId: teamBundleId(bundleId, apple.team.teamId), name: name || "App", version: version || "1.0",
+  const job: Job = { status: "preparing", step: "device", created: Date.now(), ipaUrl, reqBundleId: bundleId, bundleId: teamBundleId(bundleId, apple.team.teamId), name: name || "App", version: version || "1.0", sid,
     deviceLabel: (device.product || "iPhone") + (device.version ? ", iOS build " + device.version : "") + ", UDID ending " + String(device.udid).slice(-6) };
   await saveState("job-" + id, job);
   console.log("[sign] job started");
@@ -68,8 +71,10 @@ async function step(req: Request, id: string) {
   if (!job) return json({ error: "Unknown job" }, 404);
   if (job.status !== "preparing") return json(view(id, job)); // already handed on (or failed): just report
   if (job.running && Date.now() - job.running < LOCK_MS) return json({ ...view(id, job), busy: true });
-  const [apple, device] = await Promise.all([loadState<any>("apple"), loadState<any>("device")]);
-  if (!apple || !device) return json({ error: "Sign in with your Apple ID first" }, 400);
+  const sid = sidOf((job as any).sid);
+  if (!sid) return json({ error: "This job is from an older page. Reload and start again." }, 400);
+  const [apple, device] = await Promise.all([loadState<any>(appleKey(sid)), loadState<any>(deviceKey(sid))]);
+  if (!apple || !device) return json({ error: "This page was reloaded, so register this iPhone and sign in to your Apple ID again." }, 400);
   const teamId: string = apple.team.teamId;
   await saveState("job-" + id, { ...job, running: Date.now() });
   const t0 = Date.now(), at = job.step;

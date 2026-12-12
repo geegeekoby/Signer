@@ -1,20 +1,25 @@
 // UDID capture via an (unsigned) Profile Service enrollment. iOS posts the device attributes back here.
+// The device is stored under the page-load id (sid) that asked for the profile, so it only counts for that page load.
 import crypto from "node:crypto";
 import * as plist from "plist";
 import { json, isOwner, origin } from "./_lib/http.js";
 import { saveState } from "./_lib/store.js";
-import { makeEnrollToken, checkEnrollToken, extractPlist, expiredPage } from "./_lib/enroll.js";
+import { makeEnrollToken, enrollSid, expiredPage, extractPlist } from "./_lib/enroll.js";
+import { reqSid, deviceKey } from "./_lib/fresh.js";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
   // The signed-in page asks for a token it can put in the link (a link tap may not carry the session cookie).
   if (url.searchParams.get("token") === "1") {
     if (!isOwner(req)) return json({ error: "Not signed in" }, 401);
-    return json({ token: makeEnrollToken() });
+    const sid = reqSid(req);
+    if (!sid) return json({ error: "This page is out of date. Reload it and try again." }, 400);
+    return json({ token: makeEnrollToken(Date.now(), sid) });
   }
   const t = url.searchParams.get("t");
-  if (!(checkEnrollToken(t) || isOwner(req))) return expiredPage();
-  const cb = origin(req) + "/api/udid?t=" + encodeURIComponent(t && checkEnrollToken(t) ? t : makeEnrollToken());
+  const sid = enrollSid(t);
+  if (typeof sid !== "string") return expiredPage(); // invalid, expired, or issued without a page-load id
+  const cb = origin(req) + "/api/udid?t=" + encodeURIComponent(t!);
   const profile = plist.build({
     PayloadContent: { URL: cb, DeviceAttributes: ["UDID", "PRODUCT", "VERSION"] },
     PayloadOrganization: "Assign", PayloadDisplayName: "Assign – read device ID",
@@ -27,12 +32,13 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   // iOS's profile installer posts here without any cookies: only the token in the URL authorises it.
   const t = new URL(req.url).searchParams.get("t");
-  if (!checkEnrollToken(t)) return new Response("This enrollment link has expired. Reload Assign Web and try again.", { status: 403 });
+  const sid = enrollSid(t);
+  if (typeof sid !== "string") return new Response("This enrollment link has expired. Reload Assign Web and try again.", { status: 403 });
   const xml = extractPlist(Buffer.from(await req.arrayBuffer()));
   if (!xml) return new Response("bad request", { status: 400 });
   let d: any;
   try { d = plist.parse(xml); } catch { return new Response("bad request", { status: 400 }); }
   if (!d.UDID || !/^[0-9A-Fa-f-]{8,64}$/.test(String(d.UDID))) return new Response("no udid", { status: 400 });
-  await saveState("device", { udid: String(d.UDID), product: d.PRODUCT ? String(d.PRODUCT) : undefined, version: d.VERSION ? String(d.VERSION) : undefined, at: Date.now() });
-  return new Response(null, { status: 301, headers: { location: origin(req) + "/?udid=registered" } });
+  await saveState(deviceKey(sid), { udid: String(d.UDID), product: d.PRODUCT ? String(d.PRODUCT) : undefined, version: d.VERSION ? String(d.VERSION) : undefined, at: Date.now() });
+  return new Response(null, { status: 301, headers: { location: origin(req) + "/?udid=registered&sid=" + sid, "cache-control": "no-store" } });
 }
