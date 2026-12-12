@@ -71,7 +71,7 @@ public final class SelfPairingHost: NSObject, NetServiceDelegate {
 		setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
 		var addr = sockaddr_in()
 		addr.sin_family = sa_family_t(AF_INET)
-		addr.sin_addr.s_addr = INADDR_ANY.bigEndian
+		addr.sin_addr.s_addr = 0
 		addr.sin_port = 0
 		let bound = withUnsafePointer(to: &addr) {
 			$0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
@@ -104,8 +104,7 @@ public final class SelfPairingHost: NSObject, NetServiceDelegate {
 
 		// 4. Accept + pair (blocking, off the main thread)
 		return try await withCheckedThrowingContinuation { cont in
-			Thread.detachNewThread { [weak self] in
-				guard let self else { return }
+			Thread.detachNewThread {
 				let client = accept(fd, nil, nil)
 				if client < 0 {
 					cont.resume(throwing: self._cancelled ? CancellationError() : IDeviceSwiftError(message: "Pairing listener stopped"))

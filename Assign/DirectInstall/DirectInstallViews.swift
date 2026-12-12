@@ -81,15 +81,16 @@ struct DirectInstallSetupView: View {
 				.font(.system(.title3, design: .rounded).weight(.bold))
 			Text(String.localized("Assign installs apps signed with your Apple ID straight into iOS's installer, the way a computer does over a cable, instead of from a web link. Do these three steps once."))
 				.font(.subheadline)
-				.foregroundStyle(.white.opacity(0.85))
+				.foregroundStyle(Color.white.opacity(0.85))
 		}
-		.foregroundStyle(.white)
+		.foregroundStyle(Color.white)
 		.padding(18)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(AssignTheme.heroGradient))
 	}
 
 	@ViewBuilder private func _step<C: View>(_ n: Int, title: String, done: Bool, systemImage: String, @ViewBuilder content: () -> C) -> some View {
+		let stepContent = content()
 		AssignCard {
 			HStack(spacing: 10) {
 				ZStack {
@@ -103,7 +104,7 @@ struct DirectInstallSetupView: View {
 				Label(title, systemImage: systemImage).font(.system(.headline, design: .rounded))
 				Spacer()
 			}
-			content()
+			stepContent
 		}
 	}
 
