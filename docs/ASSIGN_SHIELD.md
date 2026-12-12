@@ -1,0 +1,94 @@
+# Assign Shield
+
+Assign Shield is a DNS profile for iPhone. It points the phone at a small DNS-over-HTTPS (DoH) endpoint on Assign Web
+that refuses to answer for Apple's certificate-check servers and passes every other lookup straight through.
+Without those checks, iOS can't find out that the certificate behind a sideloaded or enterprise-signed app was revoked.
+
+It's original code: a DoH server written for Assign (RFC 8484 / RFC 1035), a generated `.mobileconfig`, and a Shield screen
+in the app. Nothing is taken from KSign, Feather or any other project. Only the idea (block Apple's check hosts by DNS) is shared.
+
+## Where things live
+
+| Piece | Path |
+| --- | --- |
+| DoH endpoint (Edge runtime) | `web/api/dns-query.ts` -> `/dns-query`, `/dns-query/updates` |
+| Wire format, upstream forwarding, cache | `web/api/_lib/dns.ts`, `web/api/_lib/doh.ts` |
+| Block lists and profile builder | `web/api/_lib/shield.ts` |
+| Profile download | `web/api/shield.ts` -> `/shield.mobileconfig`, `/shield-updates.mobileconfig` |
+| Web card | `web/public/index.html` (visible without the passcode) |
+| In-app screen | `Assign/Views/Settings/Shield/ShieldView.swift` (Settings, Protection, Assign Shield) |
+| Tests | `web/test/dns.test.ts` |
+
+## What gets blocked, and why
+
+A rule matches the name and everything under it.
+
+**Assign Shield (block revokes), the default profile**
+
+| Hosts | What they do |
+| --- | --- |
+| `ocsp.apple.com`, `ocsp2.apple.com`, `ocsp3.apple.com`, `ocsp4.apple.com`, `ocsp2-lb.apple.com`, `ocsp2.g.aaplimg.com`, `ocsp2-lb.apple.com.akadns.net` | OCSP: "is this certificate revoked?" |
+| `valid.apple.com` | Apple's certificate validity service |
+| `crl.apple.com`, `crl2.apple.com`, `crl3.apple.com`, `certs.apple.com` | Revocation lists and issuer certificates |
+| `ppq.apple.com`, `ppq-ext.apple.com`, `use1-ppq-ext-prod.apple.com`, `usw2-ppq-ext-prod.apple.com`, `ppq-ext.v.aaplimg.com`, `ppq-st-ext.itunes.apple.com` | Provisioning Profile Qualification: where iOS asks whether an app's profile is still allowed. This is the check behind most "revoked" enterprise apps |
+
+The list is the intersection of what the public anti-revoke lists agree on (the sideloading.net PPQ denylist, the AppTesters
+NextDNS guide, the community "anti-cert" lists), trimmed to hosts whose only job is revocation or validity.
+
+**Deliberately left alone**
+
+- `gsa.apple.com`, `gsas.apple.com`, `idmsa.apple.com`, `appleid.apple.com`: Apple ID sign-in. Some public lists block `gsas`; that
+  can break iCloud or sign-in, and revocation doesn't depend on it.
+- `developerservices2.apple.com`, `developer.apple.com`: the Apple developer API that Assign Web and the app's Apple ID signing use.
+- App Store and iTunes (`buy.`, `init.`, `apps.`), push (`api.push.apple.com`), activation (`albert.apple.com`), iCloud and Private Relay hosts.
+- `appattest.apple.com` (App Attest, used by banking apps), `vpp.itunes.apple.com` (managed-app licences) and the DigiCert OCSP/CRL hosts:
+  other lists block them, but they aren't how sideloaded apps get revoked, and blocking them can break unrelated apps. Add them yourself
+  with the `SHIELD_EXTRA_BLOCK` environment variable if you want them.
+
+The tests assert that none of the "left alone" names matches either profile.
+
+**Shield + hold iOS updates** (second, clearly labelled profile): everything above plus `gdmf.apple.com`, `mesu.apple.com`,
+`appldnld.apple.com`, `updates.cdn-apple.com` and `updates-http.cdn-apple.com`. Settings stops offering updates. `mesu` also serves some
+asset catalogues, so a few on-demand extras (for example some dictionaries) may not download while it's on.
+
+## How blocked names are answered
+
+- `A` gets `0.0.0.0` and `AAAA` gets `::`, so a connection fails at once instead of waiting for a timeout. iOS treats a failed OCSP lookup as
+  "couldn't check", which means "carry on".
+- Every other type (HTTPS/SVCB, TXT ...) gets an empty NOERROR answer with an SOA record, so it is cached rather than retried.
+- Set `SHIELD_BLOCK_MODE=nxdomain` to answer NXDOMAIN instead.
+- TTL is 600 seconds.
+
+Everything else is forwarded unchanged (ID zeroed for cacheability, ID restored in the reply) to Cloudflare
+(`https://cloudflare-dns.com/dns-query`); if it hasn't answered in 400 ms, or has failed, Google (`https://dns.google/dns-query`) is asked as well and the first
+valid answer wins. If both fail the client gets SERVFAIL rather than a hang. Answers are cached in memory per warm instance for their own TTL (at most one hour).
+
+## Environment variables (all optional)
+
+| Variable | Effect |
+| --- | --- |
+| `SHIELD_BASE_URL` | Base URL written into the profile's `ServerURL`. Use it to host the endpoint on a separate Vercel project. |
+| `SHIELD_EXTRA_BLOCK` | Comma-separated extra hostnames to block (both profiles). |
+| `SHIELD_ALLOW` | Comma-separated hostnames that must never be blocked. Wins over every block rule. |
+| `SHIELD_BLOCK_MODE` | `null` (default) or `nxdomain`. |
+| `SHIELD_UPSTREAMS` | Comma-separated DoH URLs, in order, replacing Cloudflare then Google. |
+
+## Profiles
+
+Both are `com.apple.dnsSettings.managed` payloads with `DNSProtocol` `HTTPS`. Identifiers and UUIDs are fixed, so reinstalling replaces rather than duplicates:
+
+| Profile | Identifier | ServerURL |
+| --- | --- | --- |
+| Assign Shield (block revokes) | `com.geegeekoby.assign.shield` (payload `.dns`) | `<site>/dns-query` |
+| Assign Shield + hold iOS updates | `com.geegeekoby.assign.shield.noupdates` (payload `.dns`) | `<site>/dns-query/updates` |
+
+The profiles are unsigned, so iOS shows "Not Signed". They contain no certificates and no secrets. Remove them under Settings, General,
+VPN & Device Management.
+
+## Vercel Hobby limits
+
+Hobby includes 1,000,000 function invocations, 1,000,000 CDN requests and 4 hours of Active CPU a month, and going over pauses the
+project for 30 days. A DoH lookup is one invocation each. A busy iPhone typically makes a few thousand to around twenty thousand
+uncached lookups a day, which is roughly 100,000 to 600,000 a month. Each one costs a couple of milliseconds of CPU and about 100 bytes, so CPU and bandwidth
+aren't a concern. The invocation count is. If the phone is a heavy user the endpoint could use most of the allowance and, if it ran out, pause Assign Web as well.
+If that looks likely, deploy this folder as its own Vercel project and set `SHIELD_BASE_URL` on signer-web to the new project's URL.

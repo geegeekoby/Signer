@@ -11,7 +11,7 @@ h1{font-size:28px;margin:20px 4px 4px}p.sub{color:var(--mut);margin:0 4px 16px}
 input{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid #8884;background:transparent;color:inherit;margin:4px 0}
 button,.btn{display:block;width:100%;text-align:center;text-decoration:none;font:600 16px -apple-system,system-ui;padding:13px;border-radius:12px;border:0;background:var(--acc);color:#fff;margin-top:8px}
 button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{color:var(--mut);font-size:14px}.err{color:var(--bad);font-size:14px}.okc{color:var(--ok)}
-.hide{display:none}progress{width:100%}
+.shield{border:1px solid #1fb6a655}.shield h2 .n{background:#1fb6a6}details{margin-top:8px}summary{cursor:pointer;color:var(--mut);font-size:14px}ol.st{margin:8px 0 0;padding-left:20px;font-size:14px}ol.st li{margin:4px 0}.hide{display:none}progress{width:100%}
 </style></head><body>
 <h1>Assign Web</h1><p class="sub">Sign an IPA with your Apple ID and install it from Safari.</p>
 
@@ -35,6 +35,17 @@ button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{colo
 <div id="st" class="mut"></div><a id="inst" class="btn hide" href="#">Install</a><div id="se" class="err"></div></div>
 <button id="out" class="sec">Lock this page</button>
 </div>
+
+<div id="shield" class="card shield"><h2><span class="n">&#9701;</span>Assign Shield</h2>
+<div class="mut" style="color:var(--fg)">Stops your iPhone asking Apple whether your signed apps have been revoked. No passcode needed: it's a DNS profile, and it works on its own.</div>
+<a class="btn" href="/shield.mobileconfig">Install Shield (block revokes)</a>
+<ol class="st"><li>Tap the button, then Allow when Safari asks to download a profile.</li>
+<li>Open Settings and tap <b>Profile Downloaded</b>, then <b>Install</b>.</li>
+<li>Go to Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b> &rarr; <b>DNS</b> and make sure <b>Assign Shield</b> is selected and on.</li></ol>
+<div class="mut" style="margin-top:8px">It only blocks Apple's certificate-check servers. App Store, iCloud and Apple ID sign-in carry on as normal. iOS shows "Not Signed" because the profile isn't signed with a certificate; that's expected. If a brand-new app won't open, switch Shield off for a moment, open the app once, then switch it back on.</div>
+<details><summary>Also hold iOS updates</summary><div class="mut" style="margin-top:6px">This version does everything above and also hides iOS update checks. Pick one profile only, since iOS uses one DNS setting at a time.</div>
+<a class="btn sec" href="/shield-updates.mobileconfig">Install Shield + hold updates</a></details></div>
+
 
 <script src="/app.js" defer onerror="document.getElementById('pce').textContent='The page script failed to load. Reload the page.'"></script>
 </body></html>

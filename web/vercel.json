@@ -25,5 +25,23 @@
       ]
     }
   ],
-  "buildCommand": "npm run build"
+  "buildCommand": "npm run build",
+  "rewrites": [
+    {
+      "source": "/dns-query",
+      "destination": "/api/dns-query"
+    },
+    {
+      "source": "/dns-query/updates",
+      "destination": "/api/dns-query?set=updates"
+    },
+    {
+      "source": "/shield.mobileconfig",
+      "destination": "/api/shield?v=revoke"
+    },
+    {
+      "source": "/shield-updates.mobileconfig",
+      "destination": "/api/shield?v=updates"
+    }
+  ]
 }
