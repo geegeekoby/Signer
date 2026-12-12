@@ -82,18 +82,40 @@ $("ipa").onchange = async () => {
     $("meta").textContent = meta.name + " · " + meta.bundleId + " · " + meta.version + " · " + (f.size / 1048576).toFixed(1) + " MB"; } catch (e) { $("se").textContent = e.message; }
   refresh();
 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isNet = (e) => e instanceof TypeError || /load failed|failed to fetch|network connection|networkerror/i.test(String(e && e.message));
+const post = (body) => api("/api/sign", { method: "POST", body: JSON.stringify(body) });
 $("sb").onclick = async () => {
   const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
   try {
     $("st").textContent = "Uploading…";
     const b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage });
-    $("st").textContent = "Creating certificate and profile with Apple…";
-    const j = await api("/api/sign", { method: "POST", body: JSON.stringify({ ipaUrl: b.url, ...meta }) });
+    $("pr").classList.add("hide");
+    let s, tries = 0;
+    for (;;) { try { s = await post({ action: "start", ipaUrl: b.url, ...meta }); break; } catch (e) { if (isNet(e) && ++tries < 4) { await sleep(1500); continue; } throw e; } }
+    const id = s.id; let netFails = 0, soft = 0;
+    // Apple work runs as short steps; if the connection drops, ask where the job got to and carry on.
+    while (s.status === "preparing") {
+      $("st").textContent = "Step " + s.stepNumber + " of " + s.steps + ": " + s.label + "…";
+      try {
+        s = await post({ action: "step", id }); netFails = 0;
+        if (s.busy) await sleep(2500);
+        else if (s.retryable) { if (++soft > 3) throw new Error(s.error); $("st").textContent = "Apple was slow (" + s.error + "). Retrying…"; await sleep(2000); }
+      } catch (e) {
+        if (isNet(e) && ++netFails <= 8) { $("st").textContent = "Connection dropped. Checking where we got to…"; await sleep(2000); try { s = await api("/api/sign?id=" + id); } catch {} continue; }
+        throw e;
+      }
+    }
+    if (s.status === "failed") throw new Error(s.error + (s.failedStep ? " (while: " + s.failedStep + ")" : ""));
     $("st").textContent = "Signing on GitHub Actions (about 1–2 minutes)…";
-    for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 4000)); const s = await api("/api/sign?id=" + j.id);
+    let gone = 0;
+    for (let n = 0; n < 120; n++) {
+      await sleep(4000);
+      try { s = await api("/api/sign?id=" + id); gone = 0; } catch (e) { if (isNet(e) && ++gone < 8) continue; throw e; }
       if (s.status === "done") { $("st").textContent = "Signed as " + s.bundleId + ". Tap Install, then check your home screen."; $("inst").href = s.installUrl; $("inst").classList.remove("hide"); return; }
       if (s.status === "failed") throw new Error(s.error || "Signing failed");
-      $("st").textContent = s.status === "signing" ? "Signing…" : "Waiting for a GitHub runner…"; }
+      $("st").textContent = s.status === "signing" ? "Signing…" : "Waiting for a GitHub runner…";
+    }
     throw new Error("Timed out waiting for the signing job");
   } catch (e) { $("se").textContent = e.message; } finally { $("sb").disabled = false; $("pr").classList.add("hide"); }
 };
