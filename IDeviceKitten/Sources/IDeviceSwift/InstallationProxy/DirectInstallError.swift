@@ -44,6 +44,8 @@ public enum DirectInstallError: LocalizedError, CustomStringConvertible {
 				if let hex = InstalldErrorCatalogue.hexCode(in: message) { text += " (\(hex))" }
 			} else if code == -9 || message.contains("InvalidHostID") {
 				text += "\n\nThis iPhone no longer recognises Assign's pairing (InvalidHostID). Pair again in On-device install setup."
+			} else if let hint = ConnectionDiagnostics.advice(for: message, code: code) {
+				text += "\n\n" + hint
 			} else if message.contains("DeveloperModeNotEnabled") {
 				text += "\n\nDeveloper Mode is off. Turn it on in Settings › Privacy & Security › Developer Mode."
 			}

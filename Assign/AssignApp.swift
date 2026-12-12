@@ -18,6 +18,11 @@ struct AssignApp: App {
 	
 	@StateObject var downloadManager = DownloadManager.shared
 	let storage = Storage.shared
+
+	init() {
+		// On-device (IDevice) install is the default: web (itms-services) installs of free Apple ID apps don't work on iOS 27.
+		UserDefaults.standard.register(defaults: ["Assign.installationMethod": 1])
+	}
 	
 	var body: some Scene {
 		WindowGroup {

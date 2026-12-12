@@ -14,6 +14,20 @@ extension HeartbeatManager {
 
 	private static var _adapter: AdapterHandle?
 	private static var _handshake: RsdHandshakeHandle?
+	private static var _heartbeatConnected = false
+	private static var _lastHeartbeatError: String?
+
+	/// True while the lockdown heartbeat is connected and answering.
+	public var heartbeatConnected: Bool {
+		get { Self._heartbeatConnected }
+		set { Self._heartbeatConnected = newValue }
+	}
+
+	/// The last heartbeat failure, for diagnostics.
+	public var lastHeartbeatError: String? {
+		get { Self._lastHeartbeatError }
+		set { Self._lastHeartbeatError = newValue }
+	}
 
 	var adapter: AdapterHandle? {
 		get { Self._adapter }
@@ -244,12 +258,20 @@ extension HeartbeatManager {
 		var heartbeatClient: HeartbeatClientHandle?
 		let hbConnectResult = heartbeat_connect(provider, &heartbeatClient)
 		
-		if hbConnectResult != nil {
-			Logger.heartbeat.error("Failed to start heartbeat client")
-			completion(nil)
+		if let hbConnectResult {
+			// Previously this was swallowed: the provider existed but the heartbeat never connected,
+			// so installs went ahead without a live heartbeat. Record it and retry with backoff.
+			let message = hbConnectResult.pointee.message.map { String(cString: $0) } ?? ""
+			lastHeartbeatError = "[\(hbConnectResult.pointee.code)] \(message)"
+			heartbeatConnected = false
+			Logger.heartbeat.error("Failed to start heartbeat client: \(message)")
+			completion(hbConnectResult.pointee)
+			idevice_error_free(hbConnectResult)
 			return
 		}
 		
+		heartbeatConnected = true
+		lastHeartbeatError = nil
 		completion(nil)
 		
 		_runHeartbeatLoop(
@@ -282,6 +304,8 @@ extension HeartbeatManager {
 			)
 
 			if marcoResult != nil {
+				heartbeatConnected = false
+				lastHeartbeatError = "heartbeat_get_marco failed"
 				Logger.heartbeat.error("heartbeat_get_marco failed")
 				heartbeat_client_free(heartbeatClient)
 				return
@@ -296,6 +320,8 @@ extension HeartbeatManager {
 			let poloResult = heartbeat_send_polo(heartbeatClient)
 
 			if poloResult != nil {
+				heartbeatConnected = false
+				lastHeartbeatError = "heartbeat_send_polo failed"
 				Logger.heartbeat.error("heartbeat_send_polo failed")
 				heartbeat_client_free(heartbeatClient)
 				return
