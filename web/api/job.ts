@@ -6,6 +6,7 @@ import { json, errMsg } from "./_lib/http.js";
 import { loadState, saveState } from "./_lib/store.js";
 import { runnerToken, safeEqual, randomId } from "./_lib/crypto.js";
 import { probeIpaUrl } from "./_lib/serving.js";
+import { decideRunnerPost } from "./_lib/runnerpost.js";
 
 const authed = (req: Request, id: string) => {
   const h = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
@@ -26,23 +27,27 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const id = new URL(req.url).searchParams.get("id") || "";
   if (!authed(req, id)) return json({ error: "forbidden" }, 403);
-  const job = await loadState<any>("job-" + id);
-  if (!job || job.status !== "signing") return json({ error: "job not signing" }, 410);
+  let job = await loadState<any>("job-" + id);
+  if (!job) { await new Promise((r) => setTimeout(r, 1500)); job = await loadState<any>("job-" + id); } // a failed or stale read
   const b = (await req.json().catch(() => ({}))) as { url?: string; error?: string; runUrl?: string; bundleVersion?: string; report?: string; bytes?: number };
+  const decision = decideRunnerPost(job, id, b);
+  if (decision.action === "reject") return json({ error: "job not accepting results" }, 410);
+  if (decision.action === "ack") return json({ ok: true, ignored: true });
   const report = typeof b.report === "string" ? b.report.slice(0, 3000) : undefined; // the runner's install check (no secrets)
-  const { spec, ...rest } = job; // drop key/profile from the record once signing is over
+  const { spec, ...rest } = job as any; // drop key/profile from the record once signing is over
   try {
-    if (b.error || !b.url || !b.url.includes("/" + job.pathname)) {
-      await saveState("job-" + id, { ...rest, status: "failed", error: b.error || "Signing failed", runUrl: b.runUrl, report });
+    if (decision.action === "fail") {
+      await saveState("job-" + id, { ...rest, status: "failed", error: decision.error, runUrl: b.runUrl, report });
       return json({ ok: true });
     }
+    delete rest.error; delete rest.failedStep;
     // Make sure a phone will really get plain bytes of the right length before offering the install.
-    const bad = await probeIpaUrl(b.url, typeof b.bytes === "number" ? b.bytes : undefined);
+    const bad = await probeIpaUrl(decision.url, typeof b.bytes === "number" ? b.bytes : undefined);
     if (bad) { await saveState("job-" + id, { ...rest, status: "failed", error: "The signed app was built but " + bad + ".", runUrl: b.runUrl, report }); return json({ ok: true }); }
     const manifest = plist.build({ items: [{ assets: [{ kind: "software-package", url: b.url }],
       metadata: { "bundle-identifier": job.bundleId, "bundle-version": (b.bundleVersion || job.version), kind: "software", title: job.name } }] } as any);
     const m = await put("signed/" + id + "/" + randomId(8) + "/manifest.plist", manifest, { access: "public", addRandomSuffix: false, contentType: "text/xml", cacheControlMaxAge: 60 });
-    await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, report, downloadUrl: b.url, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url) });
+    await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, report, downloadUrl: decision.url, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url) });
     return json({ ok: true });
   } catch (e) { return json({ error: errMsg(e) }, 500); }
 }

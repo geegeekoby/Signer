@@ -143,13 +143,15 @@ jobs:
           cmp -s dl.ipa out.ipa || { echo "::error::the downloaded IPA differs from the signed one"; exit 1; }
           echo "download check OK: $SIZE bytes, no content-encoding, identical bytes"
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+          curl -fsS --retry 6 --retry-all-errors --retry-delay 3 -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
             -d "$(jq -n --arg url "$URL" --arg run "$RUN" --argjson bytes "$SIZE" --arg ver "$(unzip -p out.ipa 'Payload/*.app/Info.plist' | python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read()).get("CFBundleVersion",""))')" --rawfile report verify.txt '{url:$url, runUrl:$run, bundleVersion:$ver, report:$report, bytes:$bytes}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
+          touch "$RUNNER_TEMP/job/reported"  # the success callback went through: Report failure must not undo it
 
       - name: Report failure
         if: failure() || cancelled()
         run: |
           [ -n "${TOKEN:-}" ] || exit 0
+          [ ! -f "$RUNNER_TEMP/job/reported" ] || exit 0
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           MSG="Signing failed on GitHub Actions — see the run log"
           V="$RUNNER_TEMP/job/verify.txt"
