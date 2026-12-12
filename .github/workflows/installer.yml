@@ -1,0 +1,85 @@
+name: Assign Installer
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths: ['installer/**', '.github/workflows/installer.yml']
+  pull_request:
+    branches: [main]
+    paths: ['installer/**', '.github/workflows/installer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            out: AssignInstaller.exe
+            asset: AssignInstaller-Windows-x64.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            out: AssignInstaller
+            asset: AssignInstaller-macOS-arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            installer/target
+          key: installer-${{ matrix.target }}-${{ hashFiles('installer/Cargo.lock') }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p ../dist-installer
+          cp target/${{ matrix.target }}/release/${{ matrix.out }} ../dist-installer/${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist-installer/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Latest Assign IPA from the Build workflow
+        run: |
+          RUN=$(gh run list -R "$GITHUB_REPOSITORY" -w Build -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          echo "Using Build run $RUN"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n Assign-ipa -D ipa
+          cp ipa/Assign.ipa assets/Assign.ipa
+          ls -la assets
+      - name: Publish release "installer"
+        run: |
+          NOTES="Assign Installer for Windows and macOS, plus the latest unsigned Assign.ipa it installs by default. Built from $GITHUB_SHA."
+          if gh release view installer -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit installer -R "$GITHUB_REPOSITORY" --notes "$NOTES" --title "Assign Installer"
+          else
+            gh release create installer -R "$GITHUB_REPOSITORY" --title "Assign Installer" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
+          gh release upload installer -R "$GITHUB_REPOSITORY" assets/* --clobber

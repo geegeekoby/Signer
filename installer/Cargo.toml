@@ -1,0 +1,29 @@
+[package]
+name = "assign-installer"
+version = "1.0.0"
+edition = "2024"
+description = "Assign Installer: puts Assign on an iPhone over USB with your own Apple ID"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "AssignInstaller"
+path = "src/main.rs"
+
+[dependencies]
+isideload = { version = "0.6.0", default-features = false, features = ["install", "tokio-mt", "fs-storage"] }
+idevice = { version = "0.1.68", default-features = false, features = ["usbmuxd", "ring", "pair", "house_arrest", "afc"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "fs"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+plist = "1.10"
+rootcause = "0.13"
+rpassword = "7"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
