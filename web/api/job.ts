@@ -5,6 +5,7 @@ import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import { json, errMsg } from "./_lib/http.js";
 import { loadState, saveState } from "./_lib/store.js";
 import { runnerToken, safeEqual, randomId } from "./_lib/crypto.js";
+import { probeIpaUrl } from "./_lib/serving.js";
 
 const authed = (req: Request, id: string) => {
   const h = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
   if (!authed(req, id)) return json({ error: "forbidden" }, 403);
   const job = await loadState<any>("job-" + id);
   if (!job || job.status !== "signing") return json({ error: "job not signing" }, 410);
-  const b = (await req.json().catch(() => ({}))) as { url?: string; error?: string; runUrl?: string; bundleVersion?: string; report?: string };
+  const b = (await req.json().catch(() => ({}))) as { url?: string; error?: string; runUrl?: string; bundleVersion?: string; report?: string; bytes?: number };
   const report = typeof b.report === "string" ? b.report.slice(0, 3000) : undefined; // the runner's install check (no secrets)
   const { spec, ...rest } = job; // drop key/profile from the record once signing is over
   try {
@@ -35,6 +36,9 @@ export async function POST(req: Request) {
       await saveState("job-" + id, { ...rest, status: "failed", error: b.error || "Signing failed", runUrl: b.runUrl, report });
       return json({ ok: true });
     }
+    // Make sure a phone will really get plain bytes of the right length before offering the install.
+    const bad = await probeIpaUrl(b.url, typeof b.bytes === "number" ? b.bytes : undefined);
+    if (bad) { await saveState("job-" + id, { ...rest, status: "failed", error: "The signed app was built but " + bad + ".", runUrl: b.runUrl, report }); return json({ ok: true }); }
     const manifest = plist.build({ items: [{ assets: [{ kind: "software-package", url: b.url }],
       metadata: { "bundle-identifier": job.bundleId, "bundle-version": (b.bundleVersion || job.version), kind: "software", title: job.name } }] } as any);
     const m = await put("signed/" + id + "/" + randomId(8) + "/manifest.plist", manifest, { access: "public", addRandomSuffix: false, contentType: "text/xml", cacheControlMaxAge: 60 });

@@ -128,13 +128,22 @@ jobs:
           import { put } from "@vercel/blob/client";
           import { readFileSync } from "node:fs";
           const s = JSON.parse(readFileSync("spec.json", "utf8"));
-          const b = await put(s.pathname, readFileSync("out.ipa"), { access: "public", token: s.uploadToken, multipart: true, contentType: "application/octet-stream" });
+          const b = await put(s.pathname, readFileSync("out.ipa"), { access: "public", token: s.uploadToken, multipart: true, contentType: "application/x-itunes-ipa" });
           console.log(b.url);
           EOF
           URL=$(node up.mjs | tail -1)
+          # Fetch it back the way an iPhone does (Accept-Encoding: br) and refuse to hand out a URL that isn't plain, complete bytes.
+          SIZE=$(stat -c %s out.ipa)
+          HDRS=$(curl -fsSI --retry 5 --retry-all-errors --retry-delay 2 -H 'Accept-Encoding: gzip, deflate, br' "$URL" | tr -d '\r')
+          if echo "$HDRS" | grep -qiE '^content-encoding: *(br|gzip|deflate)'; then echo "::error::the download is served compressed; iPhones can't install it"; exit 1; fi
+          LEN=$(echo "$HDRS" | awk 'tolower($1)=="content-length:"{print $2}')
+          [ "$LEN" = "$SIZE" ] || { echo "::error::download length $LEN does not match the signed IPA ($SIZE bytes)"; exit 1; }
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 2 -H 'Accept-Encoding: gzip, deflate, br' "$URL" -o dl.ipa
+          cmp -s dl.ipa out.ipa || { echo "::error::the downloaded IPA differs from the signed one"; exit 1; }
+          echo "download check OK: $SIZE bytes, no content-encoding, identical bytes"
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-            -d "$(jq -n --arg url "$URL" --arg run "$RUN" --arg ver "$(unzip -p out.ipa 'Payload/*.app/Info.plist' | python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read()).get("CFBundleVersion",""))')" --rawfile report verify.txt '{url:$url, runUrl:$run, bundleVersion:$ver, report:$report}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
+            -d "$(jq -n --arg url "$URL" --arg run "$RUN" --argjson bytes "$SIZE" --arg ver "$(unzip -p out.ipa 'Payload/*.app/Info.plist' | python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read()).get("CFBundleVersion",""))')" --rawfile report verify.txt '{url:$url, runUrl:$run, bundleVersion:$ver, report:$report, bytes:$bytes}')" "${{ inputs.callback }}/api/job?id=${{ inputs.job_id }}"
 
       - name: Report failure
         if: failure()
