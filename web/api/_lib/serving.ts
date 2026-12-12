@@ -34,3 +34,9 @@ export function manifestItems(o: { ipaUrl: string; base: string; bundleId: strin
     { kind: "full-size-image", url: o.base + "/icon-512.png" },
   ], metadata: { "bundle-identifier": o.bundleId, "bundle-version": o.version, kind: "software", title: o.title } }] };
 }
+
+/** The same IPA through this site's own domain (a rewrite in vercel.json to the Blob store), e.g. https://site/ipa/<job>/<rand>/app.ipa. null if the URL isn't a signed-IPA URL. */
+export function ownDomainIpaUrl(blobUrl: string, base: string): string | null {
+  const m = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/signed\/([0-9a-f]{32})\/([A-Za-z0-9_-]+)\/app\.ipa$/.exec(blobUrl);
+  return m ? base + "/ipa/" + m[1] + "/" + m[2] + "/app.ipa" : null;
+}

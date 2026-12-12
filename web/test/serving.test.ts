@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as plist from "plist";
-import { checkIpaHeaders, probeIpaUrl, IPA_CONTENT_TYPE, manifestItems } from "../api/_lib/serving.js";
+import { checkIpaHeaders, probeIpaUrl, IPA_CONTENT_TYPE, manifestItems, ownDomainIpaUrl } from "../api/_lib/serving.js";
 
 const H = (o: Record<string, string>) => new Headers(o);
 
@@ -34,4 +34,17 @@ test("manifest lists package, display and full-size images, all https, with matc
   assert.ok(a.every((x: any) => x.url.startsWith("https://")));
   assert.equal(m.items[0].metadata["bundle-identifier"], "com.a.b.TEAM");
   assert.equal(m.items[0].metadata.kind, "software");
+});
+
+test("own-domain IPA URL mirrors the signed-IPA path, and only that", () => {
+  const id = "a".repeat(32);
+  assert.equal(ownDomainIpaUrl("https://ncehpqs02jn8fa9f.public.blob.vercel-storage.com/signed/" + id + "/0123abcd/app.ipa", "https://site.example"), "https://site.example/ipa/" + id + "/0123abcd/app.ipa");
+  assert.equal(ownDomainIpaUrl("https://evil.example/signed/" + id + "/0123abcd/app.ipa", "https://site.example"), null);
+  assert.equal(ownDomainIpaUrl("https://ncehpqs02jn8fa9f.public.blob.vercel-storage.com/uploads/app.ipa", "https://site.example"), null);
+});
+test("vercel.json rewrites /ipa/:id/:rand/app.ipa to the signed/ path of the Blob store", async () => {
+  const { readFileSync } = await import("node:fs");
+  const r = JSON.parse(readFileSync("vercel.json", "utf8")).rewrites.find((x: any) => x.source.startsWith("/ipa/"));
+  assert.equal(r.source, "/ipa/:id/:rand/app.ipa");
+  assert.match(r.destination, /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/signed\/:id\/:rand\/app\.ipa$/);
 });
