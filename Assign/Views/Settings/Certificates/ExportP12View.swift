@@ -106,10 +106,8 @@ struct ExportP12View: View {
 				if let failure {
 					_errorText = failure
 				} else {
-					dismiss()
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-						UIActivityViewController.show(activityItems: result)
-					}
+					// Show the share sheet on top of this sheet, and close this sheet only once sharing is done.
+					AssignShareSheet.present(result) { dismiss() }
 				}
 			}
 		}

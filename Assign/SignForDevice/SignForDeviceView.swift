@@ -112,7 +112,7 @@ struct SignForDeviceView: View {
 					Label(_exported.lastPathComponent, systemImage: "checkmark.seal.fill")
 						.foregroundStyle(AssignTheme.accent)
 					Button {
-						UIActivityViewController.show(activityItems: [_exported])
+						AssignShareSheet.present([_exported])
 					} label: {
 						Label(String.localized("Share or save to Files"), systemImage: "square.and.arrow.up")
 					}
@@ -267,7 +267,7 @@ struct SignForDeviceView: View {
 			do {
 				let url = try await _appleID.signForDevice(app, target: (name: name, udid: udid))
 				_exported = url
-				UIActivityViewController.show(activityItems: [url])
+				AssignShareSheet.present([url])
 				await _loadDevices()
 			} catch {
 				_appleID.status = nil
