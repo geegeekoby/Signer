@@ -49,7 +49,7 @@ struct DirectInstallSetupView: View {
 						.buttonStyle(AssignPillButtonStyle())
 					}
 				}
-				_step(2, title: String.localized("Pair"), done: manager.isPaired, systemImage: "link") {
+				_step(2, title: String.localized("Pair"), done: manager.hasPairing, systemImage: "link") {
 					_pairing()
 				}
 				_step(3, title: String.localized("Loopback VPN"), done: manager.vpn.isReady, systemImage: "network") {
@@ -109,7 +109,7 @@ struct DirectInstallSetupView: View {
 	}
 
 	@ViewBuilder private func _pairing() -> some View {
-		if manager.isPaired && !manager.isPairing {
+		if manager.hasPairing && !manager.isPairing {
 			Text(String.localized("Paired: %@", arguments: manager.pairedDeviceName ?? manager.pairingKind))
 				.font(.subheadline)
 			Text(manager.pairingKind).font(.caption).foregroundStyle(.secondary)
@@ -135,7 +135,7 @@ struct DirectInstallSetupView: View {
 				Button(String.localized("Open Settings")) { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
 					.buttonStyle(AssignPillButtonStyle())
 			} else {
-				Button(manager.isPaired ? String.localized("Pair again") : String.localized("Pair")) { manager.startSelfPairing() }
+				Button(manager.hasPairing ? String.localized("Pair again") : String.localized("Pair")) { manager.startSelfPairing() }
 					.buttonStyle(AssignPillButtonStyle())
 				Button(String.localized("Import pairing file")) { importing = true }
 					.buttonStyle(AssignPillButtonStyle(prominent: false))
@@ -146,7 +146,7 @@ struct DirectInstallSetupView: View {
 		if let importError {
 			Text(importError).font(.footnote).foregroundStyle(AssignTheme.danger)
 		}
-		if manager.isPaired && !manager.isPairing {
+		if manager.hasPairing && !manager.isPairing {
 			Button(String.localized("Forget pairing"), role: .destructive) { manager.forgetPairing() }
 				.font(.footnote)
 		}
@@ -228,7 +228,7 @@ struct DirectInstallSheet: View {
 			Form {
 				Section {
 					LabeledContent(String.localized("App"), value: job.title)
-					LabeledContent(String.localized("Pairing"), value: manager.isPaired ? manager.pairingKind : String.localized("Not paired"))
+					LabeledContent(String.localized("Pairing"), value: manager.hasPairing ? manager.pairingKind : String.localized("Not paired"))
 					LabeledContent(String.localized("Loopback VPN"), value: manager.vpn.isReady ? String.localized("Connected") : String.localized("Not connected"))
 				}
 				if !manager.isReady && !started {
@@ -259,7 +259,7 @@ struct DirectInstallSheet: View {
 					} label: {
 						Label(String.localized("Install on this iPhone"), systemImage: "iphone.and.arrow.forward")
 					}
-					.disabled((started && errorText == nil) || !manager.isPaired)
+					.disabled((started && errorText == nil) || !manager.hasPairing)
 				}
 			}
 			.navigationTitle(String.localized("Install on this iPhone"))

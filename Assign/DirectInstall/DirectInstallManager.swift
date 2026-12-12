@@ -55,13 +55,14 @@ final class DirectInstallManager: ObservableObject {
 	}
 
 	// MARK: State
-	var isPaired: Bool { HeartbeatManager.shared.hasAnyPairing }
+	@Published private(set) var hasPairing: Bool = HeartbeatManager.shared.hasAnyPairing
+	func updatePairingState() { hasPairing = HeartbeatManager.shared.hasAnyPairing }
 	var pairingKind: String {
 		if HeartbeatManager.shared.isRsd { return .localized("Remote pairing (paired on this iPhone)") }
 		if FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile()) { return .localized("Imported pairing file") }
 		return .localized("Not paired")
 	}
-	var isReady: Bool { isPaired && vpn.isReady }
+	var isReady: Bool { hasPairing && vpn.isReady }
 
 	func refreshVPN() {
 		Task.detached {
@@ -107,7 +108,7 @@ final class DirectInstallManager: ObservableObject {
 			self.pairingCode = nil
 			self.isPairing = false
 			self._host = nil
-			self.objectWillChange.send()
+			self.updatePairingState()
 		}
 	}
 
@@ -136,7 +137,7 @@ final class DirectInstallManager: ObservableObject {
 			try? fm.removeItem(atPath: HeartbeatManager.rpPairingFile())
 			try data.write(to: URL(fileURLWithPath: HeartbeatManager.rpPairingFile()))
 		}
-		objectWillChange.send()
+		updatePairingState()
 	}
 
 	func forgetPairing() {
@@ -144,7 +145,7 @@ final class DirectInstallManager: ObservableObject {
 		try? FileManager.default.removeItem(atPath: HeartbeatManager.pairingFile())
 		UserDefaults.standard.removeObject(forKey: "Assign.direct.pairedName")
 		pairedDeviceName = nil
-		objectWillChange.send()
+		updatePairingState()
 	}
 
 	// MARK: Install

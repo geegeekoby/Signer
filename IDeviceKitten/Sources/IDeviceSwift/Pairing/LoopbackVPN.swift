@@ -18,6 +18,12 @@ public struct LoopbackVPNStatus: Equatable {
 	/// Name of the interface we saw (for example utun4).
 	public var interfaceName: String?
 
+	public init(tunnelInterfaceUp: Bool, lockdownReachable: Bool, interfaceName: String?) {
+		self.tunnelInterfaceUp = tunnelInterfaceUp
+		self.lockdownReachable = lockdownReachable
+		self.interfaceName = interfaceName
+	}
+
 	public var isReady: Bool { lockdownReachable || (tunnelInterfaceUp && HeartbeatManager.shared.isRsd) }
 }
 
