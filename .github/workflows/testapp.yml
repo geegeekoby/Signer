@@ -1,0 +1,48 @@
+name: Test app
+
+# Builds the tiny "Assign Test" hello-world app unsigned and publishes it as the release asset "testapp/AssignTest.ipa".
+# Assign Web's "sign the test app" option downloads it and sends it through the same signing and install pipeline as any other IPA.
+on:
+  push:
+    branches: [main]
+    paths: ['testapp/**', '.github/workflows/testapp.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p out/Payload/AssignTest.app
+          xcrun --sdk iphoneos swiftc -sdk "$SDK" -target arm64-apple-ios15.0 -O -parse-as-library testapp/AssignTest.swift -o out/Payload/AssignTest.app/AssignTest
+          cp testapp/Info.plist out/Payload/AssignTest.app/Info.plist
+          python3 - <<'PY'
+          import zlib, struct
+          def png(n, rgb):
+              raw = b''.join(b'\0' + bytes(rgb) * n for _ in range(n))
+              def ch(t, d): c = struct.pack('>I', len(d)) + t + d; return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+              return b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', n, n, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw, 9)) + ch(b'IEND', b'')
+          for name, n in (('AppIcon60x60@2x.png', 120), ('AppIcon60x60@3x.png', 180)):
+              open('out/Payload/AssignTest.app/' + name, 'wb').write(png(n, (79, 70, 229)))
+          PY
+          plutil -lint out/Payload/AssignTest.app/Info.plist
+          file out/Payload/AssignTest.app/AssignTest
+          otool -l out/Payload/AssignTest.app/AssignTest | grep -A4 LC_BUILD_VERSION
+          (cd out && zip -qry9 ../AssignTest.ipa Payload)
+          ls -la AssignTest.ipa
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete testapp --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create testapp AssignTest.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Assign test app" \
+            --notes "Unsigned hello-world app used by Assign Web's test option. Rebuilt by the Test app workflow."
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/testapp/AssignTest.ipa"
