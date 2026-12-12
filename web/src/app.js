@@ -113,7 +113,7 @@ $("sb").onclick = async () => {
       await sleep(4000);
       try { s = await api("/api/sign?id=" + id); gone = 0; } catch (e) { if (isNet(e) && ++gone < 8) continue; throw e; }
       if (s.status === "done") {
-        $("st").textContent = "Signed as " + s.bundleId + ". Tap Install, then check your home screen.";
+        $("st").textContent = "Signed as " + s.bundleId + (s.deviceLabel ? " for " + s.deviceLabel : "") + ". Tap Install, then check your home screen. (If that isn't the iPhone you're holding, tap “Install device-ID profile” on this iPhone and sign again.)";
         $("inst").href = s.installUrl; $("inst").classList.remove("hide");
         if (s.downloadUrl) { $("dl").href = s.downloadUrl; $("dl").classList.remove("hide"); }
         $("hint").textContent = "If iOS says “Unable to Install”: apps signed with a free Apple ID often can't be installed over the air. Download the signed IPA and open it in an on-device installer instead. Then trust the developer in Settings › General › VPN & Device Management (turn Assign Shield off while you do, because it blocks the check), and turn on Settings › Privacy & Security › Developer Mode.";
