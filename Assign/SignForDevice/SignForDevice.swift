@@ -11,6 +11,7 @@ import Foundation
 import CoreData
 import UIKit
 import NimbleExtensions
+import IDeviceSwift
 
 extension AppleIDManager {
 	/// Registers the target device on the team, refreshes the App ID and profile so they include it,

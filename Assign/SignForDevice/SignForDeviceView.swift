@@ -108,7 +108,7 @@ struct SignForDeviceView: View {
 				}
 			}
 			if let _exported {
-				Section(String.localized("Signed")) {
+				Section {
 					Label(_exported.lastPathComponent, systemImage: "checkmark.seal.fill")
 						.foregroundStyle(AssignTheme.accent)
 					Button {
@@ -116,6 +116,8 @@ struct SignForDeviceView: View {
 					} label: {
 						Label(String.localized("Share or save to Files"), systemImage: "square.and.arrow.up")
 					}
+				} header: {
+					Text(String.localized("Signed"))
 				} footer: {
 					Text(String.localized("Also saved in Settings › Open Archives. The app stops opening after 7 days, like any free Apple ID install."))
 				}
