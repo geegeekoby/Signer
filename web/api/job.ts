@@ -2,10 +2,10 @@
 import * as plist from "plist";
 import { put } from "@vercel/blob";
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
-import { json, errMsg } from "./_lib/http.js";
+import { json, errMsg, origin } from "./_lib/http.js";
 import { loadState, saveState } from "./_lib/store.js";
 import { runnerToken, safeEqual, randomId } from "./_lib/crypto.js";
-import { probeIpaUrl } from "./_lib/serving.js";
+import { probeIpaUrl, manifestItems } from "./_lib/serving.js";
 import { decideRunnerPost } from "./_lib/runnerpost.js";
 
 const authed = (req: Request, id: string) => {
@@ -44,8 +44,7 @@ export async function POST(req: Request) {
     // Make sure a phone will really get plain bytes of the right length before offering the install.
     const bad = await probeIpaUrl(decision.url, typeof b.bytes === "number" ? b.bytes : undefined);
     if (bad) { await saveState("job-" + id, { ...rest, status: "failed", error: "The signed app was built but " + bad + ".", runUrl: b.runUrl, report }); return json({ ok: true }); }
-    const manifest = plist.build({ items: [{ assets: [{ kind: "software-package", url: b.url }],
-      metadata: { "bundle-identifier": job.bundleId, "bundle-version": (b.bundleVersion || job.version), kind: "software", title: job.name } }] } as any);
+    const manifest = plist.build(manifestItems({ ipaUrl: decision.url, base: origin(req), bundleId: job.bundleId, version: b.bundleVersion || job.version, title: job.name }) as any);
     const m = await put("signed/" + id + "/" + randomId(8) + "/manifest.plist", manifest, { access: "public", addRandomSuffix: false, contentType: "text/xml", cacheControlMaxAge: 60 });
     await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, report, downloadUrl: decision.url, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url) });
     return json({ ok: true });

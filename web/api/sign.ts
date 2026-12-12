@@ -15,7 +15,7 @@ const blobHost = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/uploa
 const LOCK_MS = 55_000;
 
 const view = (id: string, j: Job) => ({ id, status: j.status, step: j.step, stepNumber: Math.max(1, STEPS.indexOf(j.step) + 1), steps: STEPS.length,
-  label: STEP_LABELS[j.step], error: j.error, failedStep: j.failedStep, installUrl: j.installUrl, downloadUrl: j.downloadUrl, report: j.report, bundleId: j.bundleId, runUrl: j.runUrl });
+  label: STEP_LABELS[j.step], error: j.error, failedStep: j.failedStep, installUrl: j.installUrl, downloadUrl: j.downloadUrl, report: j.report, deviceLabel: j.deviceLabel, bundleId: j.bundleId, runUrl: j.runUrl });
 
 export async function GET(req: Request) {
   if (!isOwner(req)) return json({ error: "Not signed in" }, 401);
@@ -56,7 +56,8 @@ async function start(_req: Request, body: Record<string, string>) {
   if (!device) return json({ error: "Install the device-ID profile first" }, 400);
   if (!process.env.GITHUB_DISPATCH_TOKEN) return json({ error: "GITHUB_DISPATCH_TOKEN is not set in Vercel, so signing can't start." }, 503);
   const id = randomId();
-  const job: Job = { status: "preparing", step: "device", created: Date.now(), ipaUrl, reqBundleId: bundleId, bundleId: teamBundleId(bundleId, apple.team.teamId), name: name || "App", version: version || "1.0" };
+  const job: Job = { status: "preparing", step: "device", created: Date.now(), ipaUrl, reqBundleId: bundleId, bundleId: teamBundleId(bundleId, apple.team.teamId), name: name || "App", version: version || "1.0",
+    deviceLabel: (device.product || "iPhone") + (device.version ? ", iOS build " + device.version : "") + ", UDID ending " + String(device.udid).slice(-6) };
   await saveState("job-" + id, job);
   console.log("[sign] job started");
   return json(view(id, job));

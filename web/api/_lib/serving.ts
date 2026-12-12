@@ -25,3 +25,12 @@ export async function probeIpaUrl(url: string, expectedBytes?: number, f: typeof
     return checkIpaHeaders(r.headers, expectedBytes);
   } catch (e) { return "the download URL couldn't be reached from the server (" + (e as Error).message + ")"; }
 }
+
+/** The over-the-air install manifest. Like Apple's docs (and Feather/Assign's own installer) it lists the display/full-size images too; newer iOS can refuse an install without them. */
+export function manifestItems(o: { ipaUrl: string; base: string; bundleId: string; version: string; title: string }) {
+  return { items: [{ assets: [
+    { kind: "software-package", url: o.ipaUrl },
+    { kind: "display-image", url: o.base + "/icon-57.png" },
+    { kind: "full-size-image", url: o.base + "/icon-512.png" },
+  ], metadata: { "bundle-identifier": o.bundleId, "bundle-version": o.version, kind: "software", title: o.title } }] };
+}

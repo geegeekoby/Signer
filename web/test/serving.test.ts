@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkIpaHeaders, probeIpaUrl, IPA_CONTENT_TYPE } from "../api/_lib/serving.js";
+import * as plist from "plist";
+import { checkIpaHeaders, probeIpaUrl, IPA_CONTENT_TYPE, manifestItems } from "../api/_lib/serving.js";
 
 const H = (o: Record<string, string>) => new Headers(o);
 
@@ -24,4 +25,13 @@ test("probeIpaUrl sends the phone's Accept-Encoding and does not follow redirect
   assert.match((await probeIpaUrl("https://x/y.ipa", 7, redirect))!, /redirect/);
   const down = (async () => { throw new Error("boom"); }) as any;
   assert.match((await probeIpaUrl("https://x/y.ipa", 7, down))!, /couldn't be reached/);
+});
+
+test("manifest lists package, display and full-size images, all https, with matching metadata", () => {
+  const m: any = plist.parse(plist.build(manifestItems({ ipaUrl: "https://x.public.blob.vercel-storage.com/signed/a/b/app.ipa", base: "https://site.example", bundleId: "com.a.b.TEAM", version: "2.10.0", title: "Assign" }) as any));
+  const a = m.items[0].assets;
+  assert.deepEqual(a.map((x: any) => x.kind), ["software-package", "display-image", "full-size-image"]);
+  assert.ok(a.every((x: any) => x.url.startsWith("https://")));
+  assert.equal(m.items[0].metadata["bundle-identifier"], "com.a.b.TEAM");
+  assert.equal(m.items[0].metadata.kind, "software");
 });
