@@ -5,12 +5,12 @@
 //  Part of Assign (GPL-3.0-or-later).
 //  Builds a real PKCS#12 from a stored PEM private key and the Apple-issued certificate
 //  inside a provisioning profile, using the OpenSSL that zsign already links.
-//  OpenSSL's symbols are resolved at link time from Zsign's OpenSSL dependency.
 //
 
 #import "AssignPKCS12.h"
 #import <openssl/pem.h>
 #import <openssl/pkcs12.h>
+#import <openssl/pkcs7.h>
 #import <openssl/x509.h>
 #import <openssl/evp.h>
 #import <openssl/err.h>
@@ -44,12 +44,14 @@ static NSData *AssignProfilePayload(NSData *profile) {
 
 NSData *AssignCreatePKCS12(NSData *privateKeyFile, NSData *provision, NSString *password, NSString *friendlyName, NSError **error) {
 	NSData *result = nil;
+	NSString *failure = nil;
 	EVP_PKEY *pkey = NULL;
 	X509 *cert = NULL;
 	PKCS12 *p12 = NULL;
 	BIO *bio = NULL;
+	NSArray *certs = nil;
 
-	// The stored key is either a PEM private key (Apple ID signing) or a PKCS#12 (imported certificate).
+	// The stored key is a PEM private key for Apple ID signing.
 	BIO *keyBIO = BIO_new_mem_buf(privateKeyFile.bytes, (int)privateKeyFile.length);
 	if (keyBIO) {
 		pkey = PEM_read_bio_PrivateKey(keyBIO, NULL, NULL, NULL);
@@ -58,68 +60,55 @@ NSData *AssignCreatePKCS12(NSData *privateKeyFile, NSData *provision, NSString *
 
 	NSData *payload = AssignProfilePayload(provision);
 	if (!payload) {
-		if (error) *error = AssignPKCS12Error(@"The provisioning profile couldn't be read.");
-		goto done;
-	}
-	NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:payload options:NSPropertyListImmutable format:NULL error:NULL];
-	NSArray *certs = [plist isKindOfClass:[NSDictionary class]] ? plist[@"DeveloperCertificates"] : nil;
-	if (![certs isKindOfClass:[NSArray class]] || certs.count == 0) {
-		if (error) *error = AssignPKCS12Error(@"The provisioning profile has no developer certificate.");
-		goto done;
+		failure = @"The provisioning profile couldn't be read.";
+	} else {
+		NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:payload options:NSPropertyListImmutable format:NULL error:NULL];
+		certs = [plist isKindOfClass:[NSDictionary class]] ? plist[@"DeveloperCertificates"] : nil;
+		if (![certs isKindOfClass:[NSArray class]] || certs.count == 0) failure = @"The provisioning profile has no developer certificate.";
 	}
 
-	if (!pkey) {
-		// Imported .p12: unlock it with the saved password (empty when there isn't one) and take its key.
-		BIO *storedBIO = BIO_new_mem_buf(privateKeyFile.bytes, (int)privateKeyFile.length);
-			PKCS12 *stored = storedBIO ? d2i_PKCS12_bio(storedBIO, NULL) : NULL;
-			if (storedBIO) BIO_free(storedBIO);
-		if (stored) {
-			PKCS12_parse(stored, "", &pkey, NULL, NULL);
-			PKCS12_free(stored);
+	if (!failure && !pkey) failure = @"Assign couldn't read this certificate's private key.";
+
+	if (!failure) {
+		for (id item in certs) {
+			if (![item isKindOfClass:[NSData class]]) continue;
+			NSData *der = item;
+			const unsigned char *cp = der.bytes;
+			X509 *candidate = d2i_X509(NULL, &cp, (long)der.length);
+			if (!candidate) continue;
+			if (AssignSameKey(X509_get0_pubkey(candidate), pkey)) { cert = candidate; break; }
+			X509_free(candidate);
+		}
+		if (!cert) failure = @"None of the certificates in the profile matches Assign's private key.";
+	}
+
+	if (!failure) {
+		// Legacy-compatible encryption (PBE-SHA1-3DES) so iOS and other signers accept the file.
+		p12 = PKCS12_create(password.UTF8String, friendlyName.UTF8String, pkey, cert, NULL,
+							NID_pbe_WithSHA1And3_Key_TripleDES_CBC, NID_pbe_WithSHA1And3_Key_TripleDES_CBC,
+							2048, -1, 0);
+		if (!p12) failure = @"OpenSSL couldn't create the .p12 file.";
+	}
+
+	if (!failure) {
+		bio = BIO_new(BIO_s_mem());
+		if (!bio || i2d_PKCS12_bio(bio, p12) != 1) {
+			failure = @"OpenSSL couldn't write the .p12 file.";
+		} else {
+			char *data = NULL;
+			long len = BIO_get_mem_data(bio, &data);
+			result = [NSData dataWithBytes:data length:(NSUInteger)len];
 		}
 	}
-	if (!pkey) {
-		if (error) *error = AssignPKCS12Error(@"Assign couldn't read this certificate's private key.");
-		goto done;
-	}
 
-	for (id item in certs) {
-		if (![item isKindOfClass:[NSData class]]) continue;
-		NSData *der = item;
-		const unsigned char *cp = der.bytes;
-		X509 *candidate = d2i_X509(NULL, &cp, (long)der.length);
-		if (!candidate) continue;
-		if (AssignSameKey(X509_get0_pubkey(candidate), pkey)) { cert = candidate; break; }
-		X509_free(candidate);
-	}
-	if (!cert) {
-		if (error) *error = AssignPKCS12Error(@"None of the certificates in the profile matches Assign's private key.");
-		goto done;
-	}
-
-	// Legacy-compatible encryption (PBE-SHA1-3DES) so iOS and other signers accept the file.
-	p12 = PKCS12_create(password.UTF8String, friendlyName.UTF8String, pkey, cert, NULL,
-						NID_pbe_WithSHA1And3_Key_TripleDES_CBC, NID_pbe_WithSHA1And3_Key_TripleDES_CBC,
-						2048, -1, 0);
-	if (!p12) {
-		if (error) *error = AssignPKCS12Error(@"OpenSSL couldn't create the .p12 file.");
-		goto done;
-	}
-	bio = BIO_new(BIO_s_mem());
-	if (!bio || i2d_PKCS12_bio(bio, p12) != 1) {
-		if (error) *error = AssignPKCS12Error(@"OpenSSL couldn't write the .p12 file.");
-		goto done;
-	}
-	{
-		char *data = NULL;
-		long len = BIO_get_mem_data(bio, &data);
-		result = [NSData dataWithBytes:data length:(NSUInteger)len];
-	}
-done:
 	if (bio) BIO_free(bio);
 	if (p12) PKCS12_free(p12);
 	if (cert) X509_free(cert);
 	if (pkey) EVP_PKEY_free(pkey);
 	ERR_clear_error();
+	if (failure) {
+		if (error) *error = AssignPKCS12Error(failure);
+		return nil;
+	}
 	return result;
 }
