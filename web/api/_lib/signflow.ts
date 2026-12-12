@@ -17,7 +17,7 @@ export type Job = {
   status: "preparing" | "queued" | "signing" | "done" | "failed";
   step: Step; created: number; running?: number;
   ipaUrl: string; reqBundleId: string; bundleId: string; name: string; version: string;
-  appIdId?: string; error?: string; failedStep?: Step; runUrl?: string; installUrl?: string; pathname?: string;
+  appIdId?: string; error?: string; downloadUrl?: string; report?: string; failedStep?: Step; runUrl?: string; installUrl?: string; pathname?: string;
   spec?: Record<string, unknown>;
 };
 export type Cert = { serial: string; keyPem: string; certPem: string };
@@ -89,7 +89,7 @@ export async function runStep(job: Job, env: Env): Promise<Job> {
       const cert = await env.loadCert();
       if (!cert) throw new Error("The development certificate went missing; please try again");
       const profile = await dev.downloadProfile(teamId, job.appIdId!);
-      const queued: Job = { ...job, status: "queued", step: "done", spec: { ipaUrl: job.ipaUrl, keyPem: cert.keyPem, certPem: cert.certPem, profile: profile.toString("base64"), bundleId: job.bundleId, strip: true } };
+      const queued: Job = { ...job, status: "queued", step: "done", spec: { ipaUrl: job.ipaUrl, keyPem: cert.keyPem, certPem: cert.certPem, profile: profile.toString("base64"), bundleId: job.bundleId, strip: true, udid: env.device.udid } };
       return queued;
     }
     default: return job;

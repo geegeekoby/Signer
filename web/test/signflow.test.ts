@@ -34,6 +34,7 @@ test("full flow runs device, cert, appid, profile in order and queues the job wi
   assert.equal(j.bundleId, "com.example.app.TEAM123");
   const spec = j.spec as any;
   assert.equal(spec.keyPem, "KEY"); assert.equal(spec.certPem, "PEM:der"); assert.equal(spec.profile, Buffer.from("PROFILE").toString("base64")); assert.equal(spec.bundleId, "com.example.app.TEAM123");
+  assert.equal(spec.udid, "UDID-1"); // the runner checks the profile contains this device
   assert.ok(f.calls.includes("device:UDID-1"));
 });
 

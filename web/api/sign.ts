@@ -14,7 +14,7 @@ const blobHost = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/uploa
 const LOCK_MS = 55_000;
 
 const view = (id: string, j: Job) => ({ id, status: j.status, step: j.step, stepNumber: Math.max(1, STEPS.indexOf(j.step) + 1), steps: STEPS.length,
-  label: STEP_LABELS[j.step], error: j.error, failedStep: j.failedStep, installUrl: j.installUrl, bundleId: j.bundleId, runUrl: j.runUrl });
+  label: STEP_LABELS[j.step], error: j.error, failedStep: j.failedStep, installUrl: j.installUrl, downloadUrl: j.downloadUrl, report: j.report, bundleId: j.bundleId, runUrl: j.runUrl });
 
 export async function GET(req: Request) {
   if (!isOwner(req)) return json({ error: "Not signed in" }, 401);

@@ -27,17 +27,18 @@ export async function POST(req: Request) {
   if (!authed(req, id)) return json({ error: "forbidden" }, 403);
   const job = await loadState<any>("job-" + id);
   if (!job || job.status !== "signing") return json({ error: "job not signing" }, 410);
-  const b = (await req.json().catch(() => ({}))) as { url?: string; error?: string; runUrl?: string };
+  const b = (await req.json().catch(() => ({}))) as { url?: string; error?: string; runUrl?: string; bundleVersion?: string; report?: string };
+  const report = typeof b.report === "string" ? b.report.slice(0, 3000) : undefined; // the runner's install check (no secrets)
   const { spec, ...rest } = job; // drop key/profile from the record once signing is over
   try {
     if (b.error || !b.url || !b.url.includes("/" + job.pathname)) {
-      await saveState("job-" + id, { ...rest, status: "failed", error: b.error || "Signing failed", runUrl: b.runUrl });
+      await saveState("job-" + id, { ...rest, status: "failed", error: b.error || "Signing failed", runUrl: b.runUrl, report });
       return json({ ok: true });
     }
     const manifest = plist.build({ items: [{ assets: [{ kind: "software-package", url: b.url }],
-      metadata: { "bundle-identifier": job.bundleId, "bundle-version": job.version, kind: "software", title: job.name } }] } as any);
+      metadata: { "bundle-identifier": job.bundleId, "bundle-version": (b.bundleVersion || job.version), kind: "software", title: job.name } }] } as any);
     const m = await put("signed/" + id + "/" + randomId(8) + "/manifest.plist", manifest, { access: "public", addRandomSuffix: false, contentType: "text/xml", cacheControlMaxAge: 60 });
-    await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url) });
+    await saveState("job-" + id, { ...rest, status: "done", runUrl: b.runUrl, report, downloadUrl: b.url, installUrl: "itms-services://?action=download-manifest&url=" + encodeURIComponent(m.url) });
     return json({ ok: true });
   } catch (e) { return json({ error: errMsg(e) }, 500); }
 }
