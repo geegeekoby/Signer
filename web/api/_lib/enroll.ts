@@ -5,12 +5,16 @@ import { signToken, verifyToken } from "./crypto.js";
 
 export const ENROLL_TTL_MS = 15 * 60_000;
 
-export function makeEnrollToken(now = Date.now()): string {
-  return signToken({ e: "udid", exp: now + ENROLL_TTL_MS });
+export function makeEnrollToken(now = Date.now(), sid?: string): string {
+  return signToken({ e: "udid", exp: now + ENROLL_TTL_MS, ...(sid ? { sid } : {}) });
 }
 export function checkEnrollToken(t: string | null | undefined): boolean {
-  if (!t || t.length > 512) return false;
-  try { const v = verifyToken<{ exp: number; e?: string }>(t); return !!v && v.e === "udid"; } catch { return false; }
+  return enrollSid(t) !== undefined;
+}
+/** undefined = invalid token; null = valid token without a page-load id (old link); otherwise the page-load id it was issued for. */
+export function enrollSid(t: string | null | undefined): string | null | undefined {
+  if (!t || t.length > 512) return undefined;
+  try { const v = verifyToken<{ exp: number; e?: string; sid?: string }>(t); if (!v || v.e !== "udid") return undefined; return typeof v.sid === "string" && /^[0-9a-f]{32}$/.test(v.sid) ? v.sid : null; } catch { return undefined; }
 }
 
 /** Pulls the device attributes plist out of what iOS posts back (a PKCS#7/CMS envelope around an XML plist, or the bare plist). */

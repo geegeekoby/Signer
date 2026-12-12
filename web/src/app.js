@@ -1,7 +1,16 @@
 // Assign Web page script. Bundled by scripts/build.mjs into public/app.js (target Safari/iOS 16.4+).
 import { upload } from "@vercel/blob/client";
 const $ = (id) => document.getElementById(id);
-const api = async (path, opts = {}) => { const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts }); const j = await r.json().catch(() => ({})); if (!r.ok && !j.needs2fa) throw new Error(j.error || ("HTTP " + r.status)); return j; };
+const api = async (path, opts = {}) => { const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json", "x-assign-sid": SID }, ...opts }); const j = await r.json().catch(() => ({})); if (!r.ok && !j.needs2fa) throw new Error(j.error || ("HTTP " + r.status)); return j; };
+// --- fresh start on every load/refresh: clear anything the browser kept, and use a random page-load id.
+// Only the return from the device-ID profile (/?udid=registered&sid=...) keeps the id, so the device just registered is the one used.
+try { localStorage.clear(); } catch {}
+try { sessionStorage.clear(); } catch {}
+const _q = new URLSearchParams(location.search);
+const _ret = _q.get("udid") === "registered" && /^[0-9a-f]{32}$/.test(_q.get("sid") || "") ? _q.get("sid") : null;
+const SID = _ret || [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+if (_q.get("udid")) history.replaceState(null, "", "/");
+window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); }); // back/forward cache would otherwise restore an old page
 let S = {}, meta = null, pending2fa = false;
 
 async function refresh() {
@@ -9,8 +18,9 @@ async function refresh() {
   $("gate").classList.toggle("hide", S.owner); $("app").classList.toggle("hide", !S.owner);
   if (!S.owner) return;
   if (!$("udidlink").dataset.t) api("/api/udid?token=1").then((x) => { $("udidlink").href = "/api/udid?t=" + encodeURIComponent(x.token); $("udidlink").dataset.t = "1"; }).catch(() => {});
-  $("dev").textContent = S.device ? "UDID " + S.device.udid + " (" + (S.device.product || "") + ", iOS " + (S.device.version || "") + ")" : "Not registered yet.";
+  $("dev").textContent = S.device ? "Registered: " + (S.device.product || "iPhone") + ", UDID ending " + String(S.device.udid).slice(-6) + " (UDID " + S.device.udid + ")" : "Not registered yet. Every reload starts fresh: tap the button below to register this iPhone.";
   $("s1").classList.toggle("done", !!S.device);
+  $("s3").classList.toggle("done", !!(S.device && S.apple));
   $("ai").textContent = S.apple ? "Signed in as " + S.apple.appleID + " · " + S.apple.team + (S.apple.free ? " (free account: 7-day apps)" : "") : "";
   $("s2").classList.toggle("done", !!S.apple); $("af").classList.toggle("hide", !!S.apple); $("lo").classList.toggle("hide", !S.apple);
   if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: the GITHUB_DISPATCH_TOKEN environment variable is missing from the Production environment of the signer-web project in Vercel. Add it there, then redeploy.";

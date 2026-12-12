@@ -2,10 +2,12 @@
 import { json, isOwner } from "./_lib/http.js";
 import { safeEqual, signToken } from "./_lib/crypto.js";
 import { loadState } from "./_lib/store.js";
+import { reqSid, deviceKey, appleKey } from "./_lib/fresh.js";
 
 export async function GET(req: Request) {
   if (!isOwner(req)) return json({ owner: false });
-  const [apple, device] = await Promise.all([loadState<any>("apple"), loadState<any>("device")]);
+  const sid = reqSid(req);
+  const [apple, device] = sid ? await Promise.all([loadState<any>(appleKey(sid)), loadState<any>(deviceKey(sid))]) : [null, null];
   return json({
     owner: true,
     apple: apple ? { appleID: apple.session.appleID, team: apple.team?.name, teamId: apple.team?.teamId, free: apple.team?.isFree } : null,
