@@ -12,3 +12,7 @@ __pycache__/
 # idevice build (scripts/build-idevice.sh)
 IDeviceKitten/IDevice.xcframework/
 .idevice-src/
+
+# WireGuard responder test build
+native/assign-wg/target/
+native/assign-wg/Cargo.lock

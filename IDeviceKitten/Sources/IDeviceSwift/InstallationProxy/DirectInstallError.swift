@@ -30,7 +30,7 @@ public enum DirectInstallError: LocalizedError, CustomStringConvertible {
 		case .notPaired:
 			return "Assign isn't paired with this iPhone yet. Open On-device install setup and finish the Pair step."
 		case .vpnOff(let detail):
-			return "Can't reach this iPhone at 10.7.0.1. Turn on the loopback VPN (LocalDevVPN, StosVPN or WireGuard) and try again." + (detail.isEmpty ? "" : "\n\nDetail: \(detail)")
+			return "Can't reach this iPhone at 10.7.0.1. Turn on the loopback VPN (the WireGuard tunnel \"Assign\" with Assign open, or LocalDevVPN/StosVPN) and try again." + (detail.isEmpty ? "" : "\n\nDetail: \(detail)")
 		case .tunnelFailed(let detail):
 			return "Couldn't open a connection to this iPhone. Check the loopback VPN is on and Developer Mode is still enabled. If you reset or re-paired the phone, pair Assign again.\n\nDetail: \(detail)"
 		case .message(let m):

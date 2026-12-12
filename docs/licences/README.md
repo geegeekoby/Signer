@@ -12,6 +12,8 @@ Assign as a whole is licensed under the GNU GPL v3 (see `/LICENSE`).
 | OpenSSL | Apache-2.0 | Used by zsign. |
 | [idevice](https://github.com/jkcoxson/idevice) by Jackson Coxson and contributors | MIT | On-device install: device-initiated pairing (pairable host), RemotePairing tunnel, lockdown, AFC and installation_proxy. Built from source for `aarch64-apple-ios` in CI by `scripts/build-idevice.sh` (pinned commit). `idevice-MIT.txt`. |
 | [IDeviceKit](https://github.com/khcrysalis/IDeviceKit) by Samara M | MIT | Swift wrapper around idevice, vendored in `IDeviceKitten/` and extended (self-pairing host, loopback VPN check, installd error messages). `IDeviceKit-MIT.txt`. |
+| [RustCrypto](https://github.com/RustCrypto) `chacha20poly1305`, `blake2`, `hmac`; [x25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek) | MIT / Apache-2.0; BSD-3-Clause | Crypto for Assign's own WireGuard loopback responder (`native/assign-wg`), linked into the idevice static library. |
+| [boringtun](https://github.com/cloudflare/boringtun) by Cloudflare | BSD-3-Clause | Test-only: plays the WireGuard app in `native/assign-wg/tests/interop.rs`. Not shipped in the app. `boringtun-BSD-3.txt`. |
 | [isideload](https://github.com/nab138/isideload) by Nicholas Sharp (nab138) | MIT | Assign Installer (`installer/`, Windows/macOS): Apple ID sign-in, anisette, developer services, signing and install. Used as a crates.io dependency. |
 | [Impactor](https://github.com/claration/Impactor) | MIT / MPL-2.0 | Also the reference isideload used for its certificate/p12 handling (credited above for the Swift port). |
 | idevice (again) | MIT | Assign Installer uses it directly for usbmuxd, pairing, house_arrest/AFC (writing `pairingFile.plist` into Assign). |

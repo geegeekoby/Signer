@@ -251,7 +251,7 @@ final class AutoRefreshManager: ObservableObject {
 						await _perform(all: false, honourLimit: true, vpnWait: 0)
 					} else if Date().timeIntervalSince(_lastAttempt("bg.reminder")) > Self.minGap {
 						_setAttempt("bg.reminder")
-						_notify(id: "Assign.autoRefresh.due", title: .localized("Apps need refreshing"), body: .localized("Turn on LocalDevVPN and open Assign: %@", arguments: due.map(\.name).joined(separator: ", ")))
+						_notify(id: "Assign.autoRefresh.due", title: .localized("Apps need refreshing"), body: .localized("Turn on the WireGuard tunnel “Assign” and open Assign: %@", arguments: due.map(\.name).joined(separator: ", ")))
 					}
 				}
 			}

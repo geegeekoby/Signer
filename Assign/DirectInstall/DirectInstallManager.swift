@@ -16,6 +16,8 @@ import IDeviceSwift
 import Zip
 import NimbleExtensions
 
+private final class _BackgroundTaskBox { var id: UIBackgroundTaskIdentifier = .invalid }
+
 struct DirectRefreshRecord: Codable, Identifiable, Equatable {
 	var id: String { bundleIdentifier }
 	/// Bundle ID as installed (with the team suffix on free accounts).
@@ -65,6 +67,7 @@ final class DirectInstallManager: ObservableObject {
 	var isReady: Bool { hasPairing && vpn.isReady }
 
 	func refreshVPN() {
+		WireGuardLoopback.shared.ensureRunning()
 		Task.detached {
 			let status = LoopbackVPN.check()
 			await MainActor.run { self.vpn = status }
@@ -73,8 +76,10 @@ final class DirectInstallManager: ObservableObject {
 
 	/// Checks the loopback VPN now and returns the result.
 	func checkVPNNow() async -> LoopbackVPNStatus {
+		WireGuardLoopback.shared.ensureRunning()
 		let status = await Task.detached { LoopbackVPN.check() }.value
 		vpn = status
+		WireGuardLoopback.shared.refreshStats()
 		return status
 	}
 
@@ -158,6 +163,14 @@ final class DirectInstallManager: ObservableObject {
 	// MARK: Install
 	/// Archives a signed app and installs it with installation_proxy. Throws DirectInstallError with installd details.
 	func install(_ app: AppInfoPresentable, viewModel: InstallerStatusViewModel) async throws {
+		// Keep the WireGuard responder (and the upload) alive if the user leaves Assign mid-install.
+		WireGuardLoopback.shared.ensureRunning()
+		let bg = _BackgroundTaskBox()
+		bg.id = UIApplication.shared.beginBackgroundTask(withName: "AssignInstall") {
+			UIApplication.shared.endBackgroundTask(bg.id)
+			bg.id = .invalid
+		}
+		defer { if bg.id != .invalid { UIApplication.shared.endBackgroundTask(bg.id) } }
 		if HeartbeatManager.shared.isRsd {
 			HeartbeatManager.shared.extraRsdPorts = await RemotePairingPortFinder.find()
 		}
@@ -201,7 +214,7 @@ final class DirectInstallManager: ObservableObject {
 			guard fire > Date() else { return }
 			let content = UNMutableNotificationContent()
 			content.title = String.localized("Refresh %@", arguments: record.name)
-			content.body = String.localized("It stops opening in about a day. Turn on your loopback VPN and tap Refresh in Assign.")
+			content.body = String.localized("It stops opening in about a day. Turn on the WireGuard tunnel “Assign” (or your loopback VPN) and open Assign to refresh.")
 			let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
 			let request = UNNotificationRequest(
 				identifier: "Assign.refresh." + record.bundleIdentifier,

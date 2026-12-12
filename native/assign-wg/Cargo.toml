@@ -1,0 +1,24 @@
+[package]
+name = "assign-wg"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Assign's in-app WireGuard loopback responder: reflects 10.7.0.1 traffic back into this iPhone."
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+# Pure-Rust RustCrypto primitives (MIT/Apache-2.0) and dalek (BSD-3-Clause). No C code, so it links
+# cleanly into idevice's static library. Written from the WireGuard whitepaper; no em_proxy,
+# minimuxer, AltStore or SideStore code.
+[dependencies]
+x25519-dalek = { version = ">=2.0.0-rc.3, <3", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+blake2 = "0.10"
+hmac = "0.12"
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[dev-dependencies]
+# Cloudflare boringtun (BSD-3-Clause) plays the WireGuard app in the interop test.
+boringtun = { version = "0.6", default-features = false }
