@@ -251,7 +251,6 @@ final class AppleIDManager: ObservableObject {
 		status = .localized("Creating App ID…")
 		let identifier = exactIdentifier ? originalBundleID : bundleIdentifier(for: originalBundleID, teamID: teamID)
 		let appID = try await dev.ensureAppID(teamID: teamID, name: appName, identifier: identifier)
-		AppIDUsage.shared.record(identifier)
 
 		status = .localized("Downloading provisioning profile…")
 		let profile = try await dev.downloadProfile(teamID: teamID, appIDID: appID.appIDID)
@@ -284,18 +283,13 @@ final class AppleIDManager: ObservableObject {
 
 	// MARK: Sign & install
 	/// Prepares an identity for the app and signs it with Assign's normal pipeline. Calls completion on the main queue.
-	/// - Parameter edits: name, version and bundle ID changes from the signing screen (bundle ID is the base before the team suffix).
-	func signAndInstall(_ app: AppInfoPresentable, edits: Options? = nil, icon: UIImage? = nil, completion: @escaping (Error?) -> Void) {
+	func signAndInstall(_ app: AppInfoPresentable, completion: @escaping (Error?) -> Void) {
 		Task { @MainActor in
 			do {
 				guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
-				let identity = try await prepareIdentity(originalBundleID: edits?.appIdentifier ?? original, appName: edits?.appName ?? app.name ?? "App")
+				let identity = try await prepareIdentity(originalBundleID: original, appName: app.name ?? "App")
 				var options = OptionsManager.shared.options
 				options.appIdentifier = identity.bundleIdentifier
-				if let edits {
-					options.appName = edits.appName
-					options.appVersion = edits.appVersion
-				}
 				options.signingOption = .default
 				options.post_installAppAfterSigned = true
 				if identity.isFreeTeam {
@@ -303,7 +297,7 @@ final class AppleIDManager: ObservableObject {
 					options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
 				}
 				status = .localized("Signing…")
-				FR.signPackageFile(app, using: options, icon: icon, certificate: identity.certificate) { error in
+				FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in
 					DispatchQueue.main.async {
 						self.status = nil
 						if error == nil {

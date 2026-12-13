@@ -59,15 +59,6 @@ struct SettingsView: View {
 					}
 				}
 				
-				NBSection(.localized("Help")) {
-					NavigationLink(destination: HealthCheckView()) {
-						_label(.localized("Health Check"), "stethoscope", tint: AssignTheme.success)
-					}
-					NavigationLink(destination: BackupView()) {
-						_label(.localized("Backup & Restore"), "externaldrive.fill", tint: AssignTheme.info)
-					}
-				}
-				
 				NBSection(.localized("About")) {
 					NavigationLink(destination: AboutView()) {
 						_label(.localized("About Assign"), "info.circle.fill")

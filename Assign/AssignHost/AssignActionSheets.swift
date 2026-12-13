@@ -101,7 +101,7 @@ struct RunInAssignSheet: View {
 				Section {
 					LabeledContent(String.localized("App"), value: app.name ?? "")
 				} footer: {
-					Text(String.localized("Runs the app inside Assign instead of installing it, so it doesn't use one of your Apple ID's app slots or App IDs. Assign restarts into the app; open Assign again to come back. Some apps (extensions, push, iCloud, app groups) won't fully work. App extensions (widgets, share extensions) and push notifications don't work in Run in Assign."))
+					Text(String.localized("Runs the app inside Assign instead of installing it, so it doesn't use one of your Apple ID's app slots or App IDs. Assign restarts into the app; open Assign again to come back. Some apps (extensions, push, iCloud, app groups) won't fully work."))
 				}
 				if appleID.signedInAppleID == nil {
 					Section {

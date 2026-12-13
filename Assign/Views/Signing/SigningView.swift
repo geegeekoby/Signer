@@ -61,26 +61,6 @@ struct SigningView: View {
 		__target = State(initialValue: (intent == .anotherDevice || intent == .share) ? .anotherDevice : .thisDevice)
 	}
 
-	/// A unique bundle ID per copy, e.g. org.signal.Signal.copy7k2q.
-	private var _separateCopy: Binding<Bool> {
-		Binding(
-			get: { _temporaryOptions.appIdentifier?.contains(".copy") == true },
-			set: { on in
-				AssignHaptics.selection()
-				if on {
-					let suffix = String((0..<4).map { _ in "abcdefghjkmnpqrstuvwxyz23456789".randomElement()! })
-					_temporaryOptions.appIdentifier = (app.identifier ?? "app") + ".copy" + suffix
-				} else {
-					_temporaryOptions.appIdentifier = nil
-				}
-			}
-		)
-	}
-
-	private var _hasEdits: Bool {
-		_temporaryOptions.appName != nil || _temporaryOptions.appIdentifier != nil || _temporaryOptions.appVersion != nil || appIcon != nil
-	}
-
 	private var _primaryTitle: String {
 		switch (_method, _target) {
 		case (.appleID, .thisDevice): return .localized("Sign & Install")
@@ -262,15 +242,6 @@ extension SigningView {
 					bindingValue: $_temporaryOptions.appVersion
 				)
 			}
-			Toggle(isOn: _separateCopy) {
-				VStack(alignment: .leading, spacing: 2) {
-					Text(String.localized("Separate copy"))
-					Text(String.localized("Its own bundle ID, so it doesn't share data or accounts with the App Store copy. Push notifications may not work in copies."))
-						.font(.caption)
-						.foregroundStyle(.secondary)
-				}
-			}
-			.tint(AssignTheme.accent)
 		}
 	}
 	
@@ -334,27 +305,8 @@ extension SigningView {
 			Text(String.localized("Sign with"))
 		} footer: {
 			if _method == .appleID {
-				_appIDFooter()
+				Text(String.localized("Apple ID signing uses the app as is. Switch to Certificate to apply the changes below."))
 			}
-		}
-	}
-
-	@ViewBuilder
-	private func _appIDFooter() -> some View {
-		let extensions = AppIDUsage.extensionCount(for: app)
-		let used = AppIDUsage.shared.usedThisWeek
-		let needed = AppIDUsage.shared.isNew(_temporaryOptions.appIdentifier ?? app.identifier ?? "") ? 1 : 0
-		VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
-			Text(String.localized("Uses %lld new App ID. %lld of %lld used this week.", arguments: needed, used, AppIDUsage.weeklyLimit))
-				.foregroundStyle(used + needed > AppIDUsage.weeklyLimit ? AssignTheme.danger : Color.secondary)
-			if used + needed > AppIDUsage.weeklyLimit {
-				Text(String.localized("This would go over the free account's 10 App IDs a week. Wait a few days or use Run in Assign."))
-					.foregroundStyle(AssignTheme.danger)
-			}
-			if extensions > 0 {
-				Text(String.localized("%lld app extensions are removed on free accounts (each would need its own App ID).", arguments: extensions))
-			}
-			Text(String.localized("Name, bundle ID, version and icon changes apply. Tweaks need Certificate."))
 		}
 	}
 
@@ -443,15 +395,14 @@ extension SigningView {
 		_errorText = nil
 		switch (_method, _target) {
 		case (.appleID, .thisDevice):
-			if _direct.isReady && !_hasEdits {
+			if _direct.isReady {
 				dismiss()
 				DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
 					DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
 				}
 			} else {
 				_isSigning = true
-				_appleID.signAndInstall(app, edits: _hasEdits ? _temporaryOptions : nil, icon: appIcon) { error in
-					ExpiryReminders.reschedule()
+				_appleID.signAndInstall(app) { error in
 					_isSigning = false
 					if let error {
 						_errorText = error.localizedDescription

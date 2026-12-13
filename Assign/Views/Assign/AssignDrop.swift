@@ -180,11 +180,8 @@ enum SignIntent: Equatable {
 }
 
 /// Drop target for Home, Library and Identity: IPAs get an options sheet, certificates open the import sheet.
-/// With listens set, it also handles files opened from other apps (one instance at the app root).
 private struct _AssignDropImport: ViewModifier {
 	let types: [UTType]
-	var acceptsDrops = true
-	var listens = false
 	@FetchRequest(
 		entity: Imported.entity(),
 		sortDescriptors: [NSSortDescriptor(keyPath: \Imported.date, ascending: false)]
@@ -197,16 +194,22 @@ private struct _AssignDropImport: ViewModifier {
 	@State private var _signing: AnyApp?
 	@State private var _intent: SignIntent?
 	@State private var _certificate: AssignDroppedCertificate?
-	@State private var _tweaksAdded = 0
-	@State private var _isTweaksAlertPresented = false
 
 	func body(content: Content) -> some View {
-		_dropLayer(content)
-			.onReceive(NotificationCenter.default.publisher(for: .assignOpenedFiles)) { note in
-				guard listens, let urls = note.object as? [URL] else { return }
-				let raw = note.userInfo?["intent"] as? String
-				let intent: SignIntent? = raw == "install" ? .install : (raw == "share" ? .share : (raw == "another" ? .anotherDevice : nil))
-				_handle(urls, intent: intent)
+		content
+			.assignFileDrop(
+				types,
+				title: types.contains(.ipa) ? String.localized("Drop to add to Assign") : String.localized("Drop .p12 and .mobileprovision"),
+				systemImage: types.contains(.ipa) ? "square.and.arrow.down.on.square" : "person.text.rectangle"
+			) { urls in
+				if let cert = AssignDroppedCertificate(urls) {
+					_certificate = cert
+				}
+				let apps = urls.filter { ["ipa", "tipa"].contains($0.pathExtension.lowercased()) }
+				if !apps.isEmpty {
+					_droppedApps = apps
+					_isAskingPresented = true
+				}
 			}
 			.confirmationDialog(
 				_droppedApps.count == 1 ? _droppedApps[0].lastPathComponent : String.localized("%lld apps", arguments: _droppedApps.count),
@@ -220,11 +223,6 @@ private struct _AssignDropImport: ViewModifier {
 				}
 				Button(String.localized("Just Import")) { _import(then: nil) }
 				Button(String.localized("Cancel"), role: .cancel) { _droppedApps = [] }
-			}
-			.alert(String.localized("Tweaks added"), isPresented: $_isTweaksAlertPresented) {
-				Button(String.localized("OK"), role: .cancel) {}
-			} message: {
-				Text(String.localized("%lld tweak files were added to your default signing options.", arguments: _tweaksAdded))
 			}
 			.onChange(of: _imported.first?.uuid) { _ in
 				guard _waitingForImport, let latest = _imported.first else { return }
@@ -241,45 +239,6 @@ private struct _AssignDropImport: ViewModifier {
 			}
 	}
 
-	@ViewBuilder
-	private func _dropLayer(_ content: Content) -> some View {
-		if acceptsDrops {
-			content.assignFileDrop(
-				types,
-				title: types.contains(.ipa) ? String.localized("Drop to add to Assign") : String.localized("Drop .p12 and .mobileprovision"),
-				systemImage: types.contains(.ipa) ? "square.and.arrow.down.on.square" : "person.text.rectangle"
-			) { urls in
-				_handle(urls, intent: nil)
-			}
-		} else {
-			content
-		}
-	}
-
-	private func _handle(_ urls: [URL], intent: SignIntent?) {
-		if let cert = AssignDroppedCertificate(urls) {
-			_certificate = cert
-		}
-		let tweaks = urls.filter { ["dylib", "deb"].contains($0.pathExtension.lowercased()) }
-		if !tweaks.isEmpty {
-			for url in tweaks {
-				FileManager.default.moveAndStore(url, with: "AssignTweak") { stored in
-					OptionsManager.shared.options.injectionFiles.append(stored)
-				}
-			}
-			_tweaksAdded = tweaks.count
-			_isTweaksAlertPresented = true
-		}
-		let apps = urls.filter { ["ipa", "tipa"].contains($0.pathExtension.lowercased()) }
-		guard !apps.isEmpty else { return }
-		_droppedApps = apps
-		if let intent {
-			_import(then: intent)
-		} else {
-			_isAskingPresented = true
-		}
-	}
-
 	private func _import(then intent: SignIntent?) {
 		_pendingIntent = intent
 		_waitingForImport = intent != nil
@@ -292,10 +251,5 @@ extension View {
 	/// Accepts dropped IPAs (with an options sheet) and certificate files.
 	func assignDropImport(_ types: [UTType] = AssignDrop.ipaTypes + AssignDrop.certificateTypes) -> some View {
 		modifier(_AssignDropImport(types: types))
-	}
-
-	/// Handles files opened from Files, the share sheet and Shortcuts. Use once, at the app root.
-	func assignOpenedFilesHandler() -> some View {
-		modifier(_AssignDropImport(types: AssignDrop.ipaTypes, acceptsDrops: false, listens: true))
 	}
 }

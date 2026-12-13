@@ -31,7 +31,6 @@ struct AssignApp: App {
 					.transition(.move(edge: .top).combined(with: .opacity))
 				AutoRefreshBanner()
 				VariedTabbarView()
-					.assignOpenedFilesHandler()
 					.environment(\.managedObjectContext, storage.context)
 					.onOpenURL(perform: _handleURL)
 					.transition(.move(edge: .top).combined(with: .opacity))
@@ -39,7 +38,6 @@ struct AssignApp: App {
 			.animation(.smooth, value: downloadManager.manualDownloads.description)
 			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
 				WireGuardLoopback.shared.ensureRunning()
-				ExpiryReminders.reschedule()
 				Task { await AutoRefreshManager.shared.runOnForeground() }
 			}
 			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -162,11 +160,6 @@ struct AssignApp: App {
 				)
 			}
 		} else {
-			if AssignDrop.openableExtensions.contains(url.pathExtension.lowercased()) {
-				// Opened from Files or the share sheet: same options sheet as drag and drop.
-				AssignDrop.openFromOutside(url)
-				return
-			}
 			if url.pathExtension == "ipa" || url.pathExtension == "tipa" {
 				if FileManager.default.isFileFromFileProvider(at: url) {
 					guard url.startAccessingSecurityScopedResource() else { return }
