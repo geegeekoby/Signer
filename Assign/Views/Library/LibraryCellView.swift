@@ -231,44 +231,49 @@ extension LibraryCellView {
 			}
 		}
 		
-		if app.isSigned {
-			if let id = app.identifier {
-				Button(.localized("Open"), systemImage: "app.badge.checkmark") {
-					UIApplication.openApp(with: id)
+		if app.isSigned, let id = app.identifier {
+			Button(.localized("Open"), systemImage: "app.badge.checkmark") {
+				UIApplication.openApp(with: id)
+			}
+		}
+
+		Menu {
+			if app.isSigned {
+				Button(.localized("Install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
+					DirectInstallPresenter.shared.job = DirectInstallJob(kind: .signed, app: app, title: app.name ?? "App")
 				}
 			}
 			Button(.localized("Install"), systemImage: "square.and.arrow.down") {
 				selectedInstallAppPresenting = AnyApp(base: app)
 			}
-			Button(.localized("Install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
-				DirectInstallPresenter.shared.job = DirectInstallJob(kind: .signed, app: app, title: app.name ?? "App")
+			Button(.localized("Sign & Install with Apple ID"), systemImage: "person.crop.circle.badge.checkmark") {
+				AssignActionPresenter.shared.appleIDApp = AnyApp(base: app)
 			}
-			Button(.localized("Re-sign"), systemImage: "signature") {
+			Button(.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
+				DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+			}
+		} label: {
+			Label(String.localized("Install"), systemImage: "square.and.arrow.down")
+		}
+
+		Menu {
+			Button(app.isSigned ? String.localized("Re-sign") : String.localized("Sign"), systemImage: "signature") {
 				selectedSigningAppPresenting = AnyApp(base: app)
 			}
+			Button(.localized("Sign for another device"), systemImage: "iphone.gen3.radiowaves.left.and.right") {
+				AssignActionPresenter.shared.signForDeviceApp = AnyApp(base: app)
+			}
+		} label: {
+			Label(app.isSigned ? String.localized("Re-sign") : String.localized("Sign"), systemImage: "signature")
+		}
+
+		Button(.localized("Run in Assign"), systemImage: "play.rectangle") {
+			AssignActionPresenter.shared.runApp = AnyApp(base: app)
+		}
+		if app.isSigned {
 			Button(.localized("Export"), systemImage: "square.and.arrow.up") {
 				selectedInstallAppPresenting = AnyApp(base: app, archive: true)
 			}
-		} else {
-			Button(.localized("Install"), systemImage: "square.and.arrow.down") {
-				selectedInstallAppPresenting = AnyApp(base: app)
-			}
-			Button(.localized("Sign"), systemImage: "signature") {
-				selectedSigningAppPresenting = AnyApp(base: app)
-			}
-		}
-		
-		Button(.localized("Sign & Install with Apple ID"), systemImage: "person.crop.circle.badge.checkmark") {
-			AssignActionPresenter.shared.appleIDApp = AnyApp(base: app)
-		}
-		Button(.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
-			DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
-		}
-		Button(.localized("Sign for another device"), systemImage: "iphone.gen3.radiowaves.left.and.right") {
-			AssignActionPresenter.shared.signForDeviceApp = AnyApp(base: app)
-		}
-		Button(.localized("Run in Assign"), systemImage: "play.rectangle") {
-			AssignActionPresenter.shared.runApp = AnyApp(base: app)
 		}
 	}
 	

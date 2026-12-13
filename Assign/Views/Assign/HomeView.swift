@@ -14,6 +14,8 @@ struct HomeView: View {
 	@AppStorage("Assign.selectedCert") private var _storedSelectedCert: Int = 0
 	@ObservedObject private var _appleID = AppleIDManager.shared
 	@ObservedObject private var _hosted = AssignAppsManager.shared
+	@ObservedObject private var _direct = DirectInstallManager.shared
+	@State private var _guideStart: SetupStep.Item?
 	@StateObject private var _downloadManager = DownloadManager.shared
 
 	@State private var _isSettingsPresenting = false
@@ -57,6 +59,7 @@ struct HomeView: View {
 			ScrollView {
 				VStack(spacing: AssignTheme.Space.xl) {
 					_identityCard()
+					_setupCard()
 					_primaryActions()
 					_stats()
 					_recent()
@@ -78,6 +81,9 @@ struct HomeView: View {
 					}
 					.accessibilityLabel(Text(String.localized("Settings")))
 				}
+			}
+			.sheet(item: $_guideStart) { item in
+				SetupGuideView(start: item.step)
 			}
 			.sheet(isPresented: $_isSettingsPresenting) {
 				SettingsView()
@@ -117,7 +123,7 @@ struct HomeView: View {
 			}
 			.sheet(item: $_installApp) { app in
 				InstallPreviewView(app: app.base, isSharing: app.archive)
-					.presentationDetents([.height(InstallPreviewView.sheetHeight)])
+					.presentationDetents([.height(InstallPreviewView.sheetHeight), .medium])
 					.presentationDragIndicator(.visible)
 			}
 		}
@@ -161,16 +167,9 @@ struct HomeView: View {
 					.accessibilityHidden(true)
 			}
 
-			HStack(spacing: AssignTheme.Space.s) {
-				if cert != nil {
-					AssignBadge(text: AssignExpiry.label(days: days, revoked: revoked), tone: tone, onDark: true)
-				}
-				AssignBadge(
-					text: _appleID.signedInAppleID == nil ? String.localized("Apple ID off") : String.localized("Apple ID on"),
-					systemImage: _appleID.signedInAppleID == nil ? "person.crop.circle" : "person.crop.circle.badge.checkmark",
-					tone: _appleID.signedInAppleID == nil ? .neutral : .success,
-					onDark: true
-				)
+			ViewThatFits(in: .horizontal) {
+				HStack(spacing: AssignTheme.Space.s) { _heroBadges(cert: cert, days: days, revoked: revoked, tone: tone) }
+				VStack(alignment: .leading, spacing: AssignTheme.Space.s) { _heroBadges(cert: cert, days: days, revoked: revoked, tone: tone) }
 			}
 
 			HStack(spacing: AssignTheme.Space.s) {
@@ -206,6 +205,63 @@ struct HomeView: View {
 		)
 		.environment(\.colorScheme, .dark)
 		.accessibilityElement(children: .contain)
+	}
+
+	@ViewBuilder
+	private func _heroBadges(cert: CertificatePair?, days: Int?, revoked: Bool, tone: AssignTone) -> some View {
+		if cert != nil {
+			AssignBadge(text: AssignExpiry.label(days: days, revoked: revoked), tone: tone, onDark: true)
+		}
+		AssignBadge(
+			text: _appleID.signedInAppleID == nil ? String.localized("Apple ID off") : String.localized("Apple ID on"),
+			systemImage: _appleID.signedInAppleID == nil ? "person.crop.circle" : "person.crop.circle.badge.checkmark",
+			tone: _appleID.signedInAppleID == nil ? .neutral : .success,
+			onDark: true
+		)
+		AssignBadge(
+			text: _direct.isReady ? String.localized("Install ready") : String.localized("Install not set up"),
+			systemImage: _direct.isReady ? "iphone.and.arrow.forward" : "iphone.slash",
+			tone: _direct.isReady ? .success : .warning,
+			onDark: true
+		)
+	}
+
+	// MARK: Setup checklist
+	@ViewBuilder
+	private func _setupCard() -> some View {
+		let states = SetupStep.states(_direct, _appleID)
+		let done = states.filter { $0 }.count
+		if done < states.count {
+			let next = SetupStep.allCases.first(where: { !states[$0.rawValue] }) ?? .appleID
+			Button {
+				AssignHaptics.tap()
+				_guideStart = SetupStep.Item(step: next)
+			} label: {
+				VStack(alignment: .leading, spacing: AssignTheme.Space.m) {
+					HStack {
+						Text(String.localized("Finish setting up")).font(AssignFont.label).foregroundStyle(.primary)
+						Spacer()
+						Text(String.localized("%lld of %lld", arguments: done, states.count))
+							.font(.caption.weight(.semibold).monospacedDigit())
+							.foregroundStyle(.secondary)
+					}
+					AssignStepProgress(done: states)
+					HStack(spacing: AssignTheme.Space.m) {
+						AssignIconTile(systemImage: next.icon, size: 34, filled: false)
+						VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+							Text(String.localized("Next: %@", arguments: next.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+							Text(next.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+						}
+						Spacer(minLength: 0)
+						Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(AssignTheme.accent)
+					}
+				}
+				.padding(AssignTheme.Space.l)
+				.assignCardBackground()
+			}
+			.buttonStyle(AssignPressableStyle())
+			.accessibilityHint(Text(String.localized("Opens the setup guide")))
+		}
 	}
 
 	// MARK: Actions

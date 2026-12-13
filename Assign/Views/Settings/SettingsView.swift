@@ -36,49 +36,26 @@ struct SettingsView: View {
 				}
 				
 				NBSection(.localized("Installing")) {
-					NavigationLink(destination: InstallationView()) {
-						_label(.localized("Installation"), "arrow.down.app.fill")
-					}
 					NavigationLink(destination: DirectInstallSetupView()) {
 						_label(.localized("On-device install"), "iphone.and.arrow.forward")
 					}
-					NavigationLink(destination: SignForDeviceView()) {
-						_label(.localized("Sign for another device"), "iphone.gen3.radiowaves.left.and.right")
-					}
-				}
-				
-				NBSection(.localized("Apps & Protection")) {
-					NavigationLink(destination: AssignAppsView()) {
-						_label(.localized("Assign Apps"), "square.stack.3d.up.fill")
+					NavigationLink(destination: InstallationView()) {
+						_label(.localized("Install Method"), "arrow.down.app.fill")
 					}
 					NavigationLink(destination: ShieldView()) {
 						_label(.localized("Assign Shield"), "checkmark.shield.fill", tint: AssignTheme.info)
 					}
-				} footer: {
-					Text(.localized("Shield is a DNS profile that helps stop Apple revoking signed apps."))
 				}
 				
-				NBSection(.localized("Look & Feel")) {
+				NBSection(.localized("General")) {
 					NavigationLink(destination: AppearanceView()) {
 						_label(.localized("Appearance"), "paintpalette.fill", tint: Color.purple)
 					}
 					NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
 						_label(.localized("App Icon"), "app.badge.fill", tint: Color.purple)
 					}
-				}
-				
-				NBSection(.localized("Storage")) {
-					NavigationLink(destination: ArchiveView()) {
-						_label(.localized("Archive & Compression"), "archivebox.fill", tint: Color.gray)
-					}
-					Button { UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!) } label: {
-						_label(.localized("Open Documents"), "folder.fill", tint: Color.gray, external: true)
-					}
-					Button { UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!) } label: {
-						_label(.localized("Open Archives"), "archivebox.circle.fill", tint: Color.gray, external: true)
-					}
-					Button { UIApplication.open(FileManager.default.certificates.toSharedDocumentsURL()!) } label: {
-						_label(.localized("Open Certificates"), "lock.doc.fill", tint: Color.gray, external: true)
+					NavigationLink(destination: _AssignStorageView()) {
+						_label(.localized("Files & Storage"), "folder.fill", tint: Color.gray)
 					}
 				}
 				
@@ -89,17 +66,39 @@ struct SettingsView: View {
 					NavigationLink(destination: AcknowledgementsView()) {
 						_label(.localized("Acknowledgements"), "doc.text.fill")
 					}
-				}
-				
-				Section {
 					NavigationLink(destination: ResetView()) {
 						_label(.localized("Reset"), "trash.fill", tint: AssignTheme.danger)
 					}
-				} footer: {
-					Text(.localized("Clear sources, certificates, apps and caches."))
 				}
 			}
 		}
+	}
+}
+
+/// Archive settings and shortcuts to Assign's folders in Files.
+private struct _AssignStorageView: View {
+	var body: some View {
+		Form {
+			Section {
+				NavigationLink(destination: ArchiveView()) {
+					Label(String.localized("Archive & Compression"), systemImage: "archivebox")
+				}
+			}
+			Section {
+				Button { UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!) } label: {
+					Label(String.localized("Documents"), systemImage: "folder")
+				}
+				Button { UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!) } label: {
+					Label(String.localized("Archives"), systemImage: "archivebox.circle")
+				}
+				Button { UIApplication.open(FileManager.default.certificates.toSharedDocumentsURL()!) } label: {
+					Label(String.localized("Certificates"), systemImage: "lock.doc")
+				}
+			} header: {
+				Text(String.localized("Open in Files"))
+			}
+		}
+		.navigationTitle(String.localized("Files & Storage"))
 	}
 }
 

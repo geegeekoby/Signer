@@ -19,6 +19,8 @@ struct InstallPreviewView: View {
 	@AppStorage("Assign.serverMethod") private var _serverMethod: Int = 0
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
+	@State private var _errorText: String?
+	@State private var _showSetup = false
 	
 	var app: AppInfoPresentable
 	@StateObject var viewModel: InstallerStatusViewModel
@@ -48,13 +50,29 @@ struct InstallPreviewView: View {
 				}
 				Spacer(minLength: 0)
 			}
-			_button()
+			if let _errorText {
+				ScrollView {
+					AssignIssueCard(issue: AssignIssue(raw: _errorText)) {
+						if AssignIssue(raw: _errorText).fix == .retry {
+							HeartbeatManager.shared.start(true)
+							dismiss()
+						} else {
+							_showSetup = true
+						}
+					}
+				}
+			} else {
+				_button()
+			}
 		}
 		.padding(AssignTheme.Space.xl)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 		.background(AssignTheme.surface.ignoresSafeArea())
 		.onChange(of: viewModel.isCompleted) { done in
 			if done { AssignHaptics.success() }
+		}
+		.sheet(isPresented: $_showSetup) {
+			SetupGuideView()
 		}
 		.sheet(isPresented: $_isWebviewPresenting) {
 			SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
@@ -103,6 +121,7 @@ struct InstallPreviewView: View {
 		#endif
 		
 		.onDisappear {
+			if _errorText != nil { HeartbeatManager.shared.start(true) }
 			progressTask?.cancel()
 			progressTask = nil
 			
@@ -112,7 +131,7 @@ struct InstallPreviewView: View {
 		}
 	}
 	
-	static let sheetHeight: CGFloat = 220
+	static let sheetHeight: CGFloat = 230
 
 	private var _tone: AssignTone {
 		switch viewModel.status {
@@ -237,14 +256,7 @@ struct InstallPreviewView: View {
 				await progressTask?.cancel()
 				
 				await MainActor.run {
-					UIAlertController.showAlertWithOk(
-						title: .localized("Install"),
-						message: String(describing: error),
-						action: {
-							HeartbeatManager.shared.start(true)
-							dismiss()
-						}
-					)
+					_errorText = String(describing: error)
 				}
 			}
 		}
