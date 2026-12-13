@@ -1,0 +1,148 @@
+//
+//  AssignIssue.swift
+//  Assign
+//
+//  Part of Assign (GPL-3.0-or-later).
+//  Turns a raw error into one short, friendly card: title, one-line cause,
+//  a Fix it action and the raw text tucked behind Details.
+//
+
+import SwiftUI
+import UIKit
+
+struct AssignIssue: Equatable {
+	enum Fix: Equatable { case setup, appleID, retry }
+
+	let title: String
+	let cause: String
+	let fix: Fix
+	let raw: String
+
+	var fixTitle: String {
+		switch fix {
+		case .setup: return .localized("Fix setup")
+		case .appleID: return .localized("Check Apple ID")
+		case .retry: return .localized("Try again")
+		}
+	}
+
+	init(raw: String) {
+		self.raw = raw
+		let e = raw.lowercased()
+		if e.contains("brokenpipe") || e.contains("broken pipe") || e.contains("afc") {
+			title = .localized("Lost the connection to iOS")
+			cause = .localized("The link to this iPhone's installer dropped mid-upload.")
+			fix = .setup
+		} else if e.contains("invalidhost") || e.contains("pairing") || e.contains("pair record") {
+			title = .localized("Pairing needs redoing")
+			cause = .localized("iOS didn't accept Assign's pairing.")
+			fix = .setup
+		} else if e.contains("developer mode") || e.contains("developermode") {
+			title = .localized("Developer Mode is off")
+			cause = .localized("iOS only accepts these installs with Developer Mode on.")
+			fix = .setup
+		} else if e.contains("10.7.0.1") || e.contains("lockdown") || e.contains("connection refused") || e.contains("timed out") || e.contains("vpn") || e.contains("tunnel") {
+			title = .localized("Can't reach this iPhone")
+			cause = .localized("The loopback VPN isn't connected.")
+			fix = .setup
+		} else if e.contains("apple id") || e.contains("appleid") || e.contains("2fa") || e.contains("two-factor") || e.contains("sign in") || e.contains("-2") && e.contains("gsa") {
+			title = .localized("Apple ID needs attention")
+			cause = .localized("Assign couldn't use your Apple ID session.")
+			fix = .appleID
+		} else if e.contains("certificate") || e.contains("provision") || e.contains("profile") {
+			title = .localized("Signing didn't work")
+			cause = .localized("There's a problem with the certificate or profile.")
+			fix = .appleID
+		} else {
+			title = .localized("Install didn't finish")
+			let first = raw.split(whereSeparator: { $0 == "\n" || $0 == "." }).first.map(String.init) ?? raw
+			cause = first.count > 90 ? String(first.prefix(87)) + "…" : first
+			fix = .retry
+		}
+	}
+}
+
+/// The one error card used by install flows.
+struct AssignIssueCard: View {
+	let issue: AssignIssue
+	var onFix: () -> Void
+	@State private var _showDetails = false
+	@State private var _copied = false
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: AssignTheme.Space.m) {
+			HStack(alignment: .top, spacing: AssignTheme.Space.m) {
+				AssignIconTile(systemImage: "exclamationmark.triangle.fill", tint: AssignTheme.danger, size: 36, filled: false)
+				VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+					Text(issue.title).font(AssignFont.label)
+					Text(issue.cause).font(.footnote).foregroundStyle(.secondary)
+				}
+				Spacer(minLength: 0)
+			}
+			Button {
+				AssignHaptics.tap()
+				onFix()
+			} label: {
+				Text(issue.fixTitle)
+			}
+			.buttonStyle(AssignSecondaryButtonStyle())
+
+			DisclosureGroup(isExpanded: $_showDetails) {
+				VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
+					Text(issue.raw)
+						.font(.caption.monospaced())
+						.foregroundStyle(.secondary)
+						.textSelection(.enabled)
+						.frame(maxWidth: .infinity, alignment: .leading)
+					Button {
+						UIPasteboard.general.string = issue.raw
+						AssignHaptics.success()
+						_copied = true
+					} label: {
+						Label(_copied ? String.localized("Copied") : String.localized("Copy"), systemImage: _copied ? "checkmark" : "doc.on.doc")
+							.font(.footnote.weight(.semibold))
+					}
+					.buttonStyle(.borderless)
+				}
+				.padding(.top, AssignTheme.Space.xs)
+			} label: {
+				Text(String.localized("Details")).font(.footnote.weight(.semibold))
+			}
+			.tint(AssignTheme.accent)
+		}
+		.padding(AssignTheme.Space.l)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.background(
+			RoundedRectangle(cornerRadius: AssignTheme.Radius.card, style: .continuous)
+				.fill(AssignTheme.danger.opacity(0.08))
+				.overlay(
+					RoundedRectangle(cornerRadius: AssignTheme.Radius.card, style: .continuous)
+						.strokeBorder(AssignTheme.danger.opacity(0.25), lineWidth: 1)
+				)
+		)
+		.onAppear { AssignHaptics.error() }
+	}
+}
+
+/// Segmented step indicator: done steps filled, the current one highlighted.
+struct AssignStepProgress: View {
+	let done: [Bool]
+	var current: Int? = nil
+
+	var body: some View {
+		HStack(spacing: AssignTheme.Space.xs + 2) {
+			ForEach(done.indices, id: \.self) { i in
+				Capsule()
+					.fill(done[i] ? AnyShapeStyle(AssignTheme.accentGradient) : AnyShapeStyle(Color.primary.opacity(i == current ? 0.28 : 0.12)))
+					.frame(height: 6)
+					.overlay(
+						Capsule().strokeBorder(i == current ? AssignTheme.accent : Color.clear, lineWidth: 1.5)
+					)
+			}
+		}
+		.animation(AssignTheme.spring, value: done)
+		.animation(AssignTheme.spring, value: current)
+		.accessibilityElement()
+		.accessibilityLabel(Text(String.localized("%lld of %lld steps done", arguments: done.filter { $0 }.count, done.count)))
+	}
+}

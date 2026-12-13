@@ -97,6 +97,7 @@ struct IdentityView: View {
 				}
 			}
 			.assignTabBarClearance()
+			.assignDropImport(AssignDrop.certificateTypes)
 			.navigationTitle(.localized("Identity"))
 		}
 	}
