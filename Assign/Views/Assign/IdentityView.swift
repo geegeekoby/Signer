@@ -79,6 +79,10 @@ struct IdentityView: View {
 							badge: _appleID.signedInAppleID == nil ? nil : (String.localized("On"), AssignTone.success)
 						)
 					}
+					if _appleID.signedInAppleID != nil {
+						AssignUsageView()
+							.padding(.vertical, AssignTheme.Space.xxs)
+					}
 					NavigationLink {
 						AssignAppsView()
 					} label: {

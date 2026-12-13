@@ -28,6 +28,12 @@ struct LibraryView: View {
 	// MARK: Selection State
 	@State private var _selectedAppUUIDs: Set<String> = []
 	@State private var _editMode: EditMode = .inactive
+	@State private var _isBatchPresenting = false
+
+	private var _selectedApps: [AppInfoPresentable] {
+		let all: [AppInfoPresentable] = _filteredSignedApps.map { $0 as AppInfoPresentable } + _filteredImportedApps.map { $0 as AppInfoPresentable }
+		return all.filter { $0.uuid.map { _selectedAppUUIDs.contains($0) } ?? false }
+	}
 	
 	@State private var _searchText = ""
 	@State private var _selectedScope: Scope = .all
@@ -155,6 +161,13 @@ struct LibraryView: View {
 				
 				if _editMode.isEditing {
 					NBToolbarButton(
+						.localized("Sign All"),
+						systemImage: "signature",
+						isDisabled: _selectedAppUUIDs.isEmpty
+					) {
+						_isBatchPresenting = true
+					}
+					NBToolbarButton(
 						.localized("Delete"),
 						systemImage: "trash",
 						isDisabled: _selectedAppUUIDs.isEmpty
@@ -191,6 +204,9 @@ struct LibraryView: View {
 				}
 			}
 			.environment(\.editMode, $_editMode)
+			.sheet(isPresented: $_isBatchPresenting, onDismiss: { _editMode = .inactive }) {
+				BatchSignView(apps: _selectedApps)
+			}
 			.sheet(item: $_selectedInfoAppPresenting) { app in
 				LibraryInfoView(app: app.base)
 			}
