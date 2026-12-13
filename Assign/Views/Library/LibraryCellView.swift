@@ -90,6 +90,7 @@ struct LibraryCellView: View {
 				: nil
 		)
 		.contentShape(Rectangle())
+		.onDrag { AssignDrop.itemProvider(for: app) }
 		.onTapGesture {
 			if isEditing {
 				_toggleSelection()
@@ -237,34 +238,21 @@ extension LibraryCellView {
 			}
 		}
 
-		Menu {
-			if app.isSigned {
+		Button(app.isSigned ? String.localized("Re-sign…") : String.localized("Sign…"), systemImage: "signature") {
+			selectedSigningAppPresenting = AnyApp(base: app)
+		}
+
+		if app.isSigned {
+			Menu {
 				Button(.localized("Install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
 					DirectInstallPresenter.shared.job = DirectInstallJob(kind: .signed, app: app, title: app.name ?? "App")
 				}
+				Button(.localized("Install with install method"), systemImage: "square.and.arrow.down") {
+					selectedInstallAppPresenting = AnyApp(base: app)
+				}
+			} label: {
+				Label(String.localized("Install"), systemImage: "square.and.arrow.down")
 			}
-			Button(.localized("Install"), systemImage: "square.and.arrow.down") {
-				selectedInstallAppPresenting = AnyApp(base: app)
-			}
-			Button(.localized("Sign & Install with Apple ID"), systemImage: "person.crop.circle.badge.checkmark") {
-				AssignActionPresenter.shared.appleIDApp = AnyApp(base: app)
-			}
-			Button(.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
-				DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
-			}
-		} label: {
-			Label(String.localized("Install"), systemImage: "square.and.arrow.down")
-		}
-
-		Menu {
-			Button(app.isSigned ? String.localized("Re-sign") : String.localized("Sign"), systemImage: "signature") {
-				selectedSigningAppPresenting = AnyApp(base: app)
-			}
-			Button(.localized("Sign for another device"), systemImage: "iphone.gen3.radiowaves.left.and.right") {
-				AssignActionPresenter.shared.signForDeviceApp = AnyApp(base: app)
-			}
-		} label: {
-			Label(app.isSigned ? String.localized("Re-sign") : String.localized("Sign"), systemImage: "signature")
 		}
 
 		Button(.localized("Run in Assign"), systemImage: "play.rectangle") {

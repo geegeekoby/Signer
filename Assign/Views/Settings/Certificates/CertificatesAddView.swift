@@ -21,6 +21,11 @@ struct CertificatesAddView: View {
 	@State private var _isImportingP12Presenting = false
 	@State private var _isImportingMobileProvisionPresenting = false
 	
+	init(p12URL: URL? = nil, provisionURL: URL? = nil) {
+		__p12URL = State(initialValue: p12URL)
+		__provisionURL = State(initialValue: provisionURL)
+	}
+	
 	var saveButtonDisabled: Bool {
 		_p12URL == nil || _provisionURL == nil
 	}
@@ -78,6 +83,12 @@ struct CertificatesAddView: View {
 				}
 			}
 			#if !targetEnvironment(macCatalyst)
+			.assignFileDrop(AssignDrop.certificateTypes, title: String.localized("Drop .p12 and .mobileprovision"), systemImage: "person.text.rectangle") { urls in
+				if let cert = AssignDroppedCertificate(urls) {
+					if let p12 = cert.p12 { _p12URL = p12 }
+					if let provision = cert.provision { _provisionURL = provision }
+				}
+			}
 			.sheet(isPresented: $_isImportingP12Presenting) {
 				FileImporterRepresentableView(
 					allowedContentTypes: [.p12],

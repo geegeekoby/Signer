@@ -22,6 +22,17 @@ struct SigningView: View {
 	@State private var _isSigning = false
 	@State private var _selectedPhoto: PhotosPickerItem? = nil
 	@State var appIcon: UIImage?
+	@ObservedObject private var _appleID = AppleIDManager.shared
+	@ObservedObject private var _direct = DirectInstallManager.shared
+	@State private var _method: _Method
+	@State private var _target: _Target
+	@State private var _errorText: String?
+	@State private var _isSignForDevicePresenting = false
+	@State private var _isAddingCertificate = false
+	@State private var _isAppleIDPresenting = false
+
+	private enum _Method: Hashable { case appleID, certificate }
+	private enum _Target: Hashable { case thisDevice, anotherDevice }
 	
 	// MARK: Fetch
 	@FetchRequest(
@@ -37,18 +48,44 @@ struct SigningView: View {
 	
 	var app: AppInfoPresentable
 	
-	init(app: AppInfoPresentable) {
+	var intent: SignIntent?
+
+	init(app: AppInfoPresentable, intent: SignIntent? = nil) {
 		self.app = app
+		self.intent = intent
 		let storedCert = UserDefaults.standard.integer(forKey: "Assign.selectedCert")
 		__temporaryCertificate = State(initialValue: storedCert)
+		let hasCert = Storage.shared.getAllCertificates().count > 0
+		let signedIn = AppleIDManager.shared.signedInAppleID != nil
+		__method = State(initialValue: (signedIn || !hasCert || intent == .anotherDevice) ? .appleID : .certificate)
+		__target = State(initialValue: (intent == .anotherDevice || intent == .share) ? .anotherDevice : .thisDevice)
+	}
+
+	private var _primaryTitle: String {
+		switch (_method, _target) {
+		case (.appleID, .thisDevice): return .localized("Sign & Install")
+		case (.appleID, .anotherDevice): return .localized("Choose Device & Sign")
+		case (.certificate, .thisDevice): return .localized("Sign & Install")
+		case (.certificate, .anotherDevice): return .localized("Sign & Share")
+		}
 	}
 		
 	// MARK: Body
 	var body: some View {
 		NBNavigationView("", displayMode: .inline) {
 			Form {
+				_signWith()
+				_targetSection()
+				if let _errorText {
+					Section {
+						AssignIssueCard(issue: AssignIssue(raw: _errorText)) {
+							if AssignIssue(raw: _errorText).fix == .appleID { _isAppleIDPresenting = true } else { _primaryAction() }
+						}
+						.listRowInsets(EdgeInsets())
+						.listRowBackground(Color.clear)
+					}
+				}
 				_customizationOptions(for: app)
-				_cert()
 				_customizationProperties(for: app)
 				
 			}
@@ -56,18 +93,19 @@ struct SigningView: View {
 				VStack(spacing: AssignTheme.Space.s) {
 					Button {
 						AssignHaptics.tap()
-						_start()
+						_primaryAction()
 					} label: {
-						Label(String.localized("Sign App"), systemImage: "signature")
+						HStack(spacing: AssignTheme.Space.s) {
+							if _isSigning { ProgressView().tint(.white) }
+							Text(_isSigning ? String.localized("Signing…") : _primaryTitle)
+						}
 					}
 					.buttonStyle(AssignPrimaryButtonStyle())
-					.disabled(_isSigning)
-					if let cert = _selectedCert() {
-						Text(String.localized("Signing with %@", arguments: cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? ""))
-							.font(.caption)
-							.foregroundStyle(.secondary)
-							.lineLimit(1)
-					}
+					.disabled(_isSigning || (_method == .appleID && _appleID.signedInAppleID == nil) || (_method == .certificate && _selectedCert() == nil && _temporaryOptions.signingOption == .default))
+					Text(_footerLine)
+						.font(.caption)
+						.foregroundStyle(.secondary)
+						.lineLimit(1)
 				}
 				.padding(.horizontal, AssignTheme.Space.l)
 				.padding(.top, AssignTheme.Space.m)
@@ -94,6 +132,23 @@ struct SigningView: View {
 					_temporaryOptions = OptionsManager.shared.options
 					appIcon = nil
 				}
+			}
+			.assignFileDrop(AssignDrop.tweakTypes, title: String.localized("Drop to inject tweaks"), systemImage: "puzzlepiece.extension") { urls in
+				for url in urls {
+					FileManager.default.moveAndStore(url, with: "AssignTweak") { stored in
+						_temporaryOptions.injectionFiles.append(stored)
+					}
+				}
+				if !urls.isEmpty { _method = .certificate }
+			}
+			.sheet(isPresented: $_isSignForDevicePresenting, onDismiss: { dismiss() }) {
+				SignForDeviceSheet(app: app)
+			}
+			.sheet(isPresented: $_isAddingCertificate) {
+				CertificatesAddView()
+			}
+			.sheet(isPresented: $_isAppleIDPresenting) {
+				NavigationView { AppleIDView() }
 			}
 			.sheet(isPresented: $_isAltPickerPresenting) { SigningAlternativeIconView(app: app, appIcon: $appIcon, isModifing: .constant(true)) }
 			.sheet(isPresented: $_isFilePickerPresenting) {
@@ -152,7 +207,7 @@ struct SigningView: View {
 extension SigningView {
 	@ViewBuilder
 	private func _customizationOptions(for app: AppInfoPresentable) -> some View {
-		NBSection(.localized("Step 1 · App")) {
+		NBSection(.localized("App")) {
 			Menu {
 				Button(.localized("Select Alternative Icon"), systemImage: "app.dashed") { _isAltPickerPresenting = true }
 				Button(.localized("Choose from Files"), systemImage: "folder") { _isFilePickerPresenting = true }
@@ -190,28 +245,100 @@ extension SigningView {
 		}
 	}
 	
-	@ViewBuilder
-	private func _cert() -> some View {
-		NBSection(.localized("Step 2 · Identity")) {
+	private var _footerLine: String {
+		switch _method {
+		case .appleID:
+			if let id = _appleID.signedInAppleID { return String.localized("Signing with %@", arguments: id) }
+			return String.localized("Sign in with an Apple ID first")
+		case .certificate:
 			if let cert = _selectedCert() {
-				NavigationLink {
-					CertificatesView(selectedCert: $_temporaryCertificate)
-				} label: {
-					CertificatesCellView(
-						cert: cert
-					)
+				return String.localized("Signing with %@", arguments: cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? "")
+			}
+			return String.localized("Import a certificate first")
+		}
+	}
+
+	@ViewBuilder
+	private func _signWith() -> some View {
+		Section {
+			Picker(String.localized("Sign with"), selection: $_method.animation(AssignTheme.spring)) {
+				Text(String.localized("Apple ID")).tag(_Method.appleID)
+				Text(String.localized("Certificate")).tag(_Method.certificate)
+			}
+			.pickerStyle(.segmented)
+			.onChange(of: _method) { _ in AssignHaptics.selection(); _errorText = nil }
+
+			switch _method {
+			case .appleID:
+				if let id = _appleID.signedInAppleID {
+					HStack(spacing: AssignTheme.Space.m) {
+						AssignIconTile(systemImage: "person.crop.circle.fill", size: 36, filled: false)
+						VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+							Text(id).font(AssignFont.rowTitle).lineLimit(1)
+							if let team = _appleID.teamName { Text(team).font(.caption).foregroundStyle(.secondary) }
+						}
+						Spacer(minLength: 0)
+						AssignBadge(text: String.localized("Signed in"), tone: .success)
+					}
+				} else {
+					Button {
+						_isAppleIDPresenting = true
+					} label: {
+						Label(String.localized("Sign in with Apple ID"), systemImage: "person.crop.circle.badge.plus")
+					}
 				}
-			} else {
-				Text(.localized("No Certificate"))
-					.font(.footnote)
-					.foregroundColor(.disabled())
+			case .certificate:
+				if let cert = _selectedCert() {
+					NavigationLink {
+						CertificatesView(selectedCert: $_temporaryCertificate)
+					} label: {
+						CertificatesCellView(cert: cert)
+					}
+				}
+				Button {
+					_isAddingCertificate = true
+				} label: {
+					Label(_selectedCert() == nil ? String.localized("Import a certificate") : String.localized("Import another certificate"), systemImage: "plus.circle")
+				}
+			}
+		} header: {
+			Text(String.localized("Sign with"))
+		} footer: {
+			if _method == .appleID {
+				Text(String.localized("Apple ID signing uses the app as is. Switch to Certificate to apply the changes below."))
+			}
+		}
+	}
+
+	@ViewBuilder
+	private func _targetSection() -> some View {
+		Section {
+			Picker(selection: $_target.animation(AssignTheme.spring)) {
+				Label(String.localized("This iPhone"), systemImage: "iphone").tag(_Target.thisDevice)
+				Label(String.localized("Another device"), systemImage: "iphone.gen3.radiowaves.left.and.right").tag(_Target.anotherDevice)
+			} label: {
+				Label(String.localized("Device"), systemImage: "iphone")
+			}
+			.onChange(of: _target) { _ in AssignHaptics.selection() }
+		} header: {
+			Text(String.localized("Install on"))
+		} footer: {
+			switch (_method, _target) {
+			case (.appleID, .thisDevice):
+				Text(_direct.isReady ? String.localized("Installs straight onto this iPhone.") : String.localized("Installs with your install method. Finish on-device setup for direct installs."))
+			case (.appleID, .anotherDevice):
+				Text(String.localized("Pick the device next. You get an .ipa to install with a computer."))
+			case (.certificate, .thisDevice):
+				Text(String.localized("Installs after signing."))
+			case (.certificate, .anotherDevice):
+				Text(String.localized("Signs, then opens the share sheet with the .ipa."))
 			}
 		}
 	}
 	
 	@ViewBuilder
 	private func _customizationProperties(for app: AppInfoPresentable) -> some View {
-		NBSection(.localized("Step 3 · Tweaks & Options")) {
+		NBSection(.localized("Tweaks & Options")) {
 			DisclosureGroup(.localized("Modify")) {
 				NavigationLink(.localized("Existing Dylibs")) {
 					SigningDylibView(
@@ -264,7 +391,39 @@ extension SigningView {
 
 // MARK: - Extension: View (import)
 extension SigningView {
-	private func _start() {
+	private func _primaryAction() {
+		_errorText = nil
+		switch (_method, _target) {
+		case (.appleID, .thisDevice):
+			if _direct.isReady {
+				dismiss()
+				DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+					DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+				}
+			} else {
+				_isSigning = true
+				_appleID.signAndInstall(app) { error in
+					_isSigning = false
+					if let error {
+						_errorText = error.localizedDescription
+					} else {
+						AssignHaptics.success()
+						dismiss()
+					}
+				}
+			}
+		case (.appleID, .anotherDevice):
+			_isSignForDevicePresenting = true
+		case (.certificate, .thisDevice):
+			_temporaryOptions.post_installAppAfterSigned = true
+			_start()
+		case (.certificate, .anotherDevice):
+			_temporaryOptions.post_installAppAfterSigned = false
+			_start(share: true)
+		}
+	}
+
+	private func _start(share: Bool = false) {
 		guard
 			_selectedCert() != nil || _temporaryOptions.signingOption != .default
 		else {
@@ -304,7 +463,11 @@ extension SigningView {
 					Storage.shared.deleteApp(for: app)
 				}
 				
-				if _temporaryOptions.post_installAppAfterSigned {
+				if share {
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+						NotificationCenter.default.post(name: Notification.Name("Assign.installApp"), object: "share")
+					}
+				} else if _temporaryOptions.post_installAppAfterSigned {
 					DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
 						NotificationCenter.default.post(name: Notification.Name("Assign.installApp"), object: nil)
 					}

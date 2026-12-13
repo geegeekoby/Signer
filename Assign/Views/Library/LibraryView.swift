@@ -117,6 +117,7 @@ struct LibraryView: View {
 				}
 			}
 			.assignTabBarClearance()
+			.assignDropImport()
 			.searchable(text: $_searchText, placement: .platform())
 			.compatSearchScopes($_selectedScope) {
 				ForEach(Scope.allCases, id: \.displayName) { scope in
@@ -261,6 +262,8 @@ struct LibraryView: View {
 				if let latest = _signedApps.first {
 					if (note.object as? String) == "direct" {
 						_directPresenter.job = DirectInstallJob(kind: .signed, app: latest, title: latest.name ?? "App")
+					} else if (note.object as? String) == "share" {
+						_selectedInstallAppPresenting = AnyApp(base: latest, archive: true)
 					} else {
 						_selectedInstallAppPresenting = AnyApp(base: latest)
 					}

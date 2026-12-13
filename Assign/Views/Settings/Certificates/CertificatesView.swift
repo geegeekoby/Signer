@@ -44,6 +44,7 @@ struct CertificatesView: View {
 			}
 		}
 		.navigationTitle(.localized("Certificates"))
+		.assignDropImport(AssignDrop.certificateTypes)
 		.overlay {
 			if _certificates.isEmpty {
 				if #available(iOS 17, *) {

@@ -69,6 +69,7 @@ struct HomeView: View {
 				.padding(.bottom, AssignTheme.Space.l)
 			}
 			.assignTabBarClearance()
+			.assignDropImport()
 			.background(AssignTheme.background.ignoresSafeArea())
 			.navigationTitle(.localized("Home"))
 			.toolbar {
@@ -298,12 +299,13 @@ struct HomeView: View {
 					_tileLabel(.localized("Assign Apps"), subtitle: .localized("Run inside Assign"), systemImage: "square.stack.3d.up.fill")
 				}
 				.buttonStyle(AssignPressableStyle())
-				NavigationLink {
-					SignForDeviceView()
-				} label: {
-					_tileLabel(.localized("Another device"), subtitle: .localized("Sign only"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+				_actionTile(
+					.localized("Install setup"),
+					subtitle: _direct.isReady ? String.localized("Ready") : String.localized("Not finished"),
+					systemImage: "checklist"
+				) {
+					_guideStart = SetupStep.Item(step: SetupStep.allCases.first(where: { !$0.isDone(_direct, _appleID) }) ?? .vpn)
 				}
-				.buttonStyle(AssignPressableStyle())
 			}
 		}
 	}
