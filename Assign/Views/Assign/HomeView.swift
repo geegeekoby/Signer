@@ -173,6 +173,10 @@ struct HomeView: View {
 				VStack(alignment: .leading, spacing: AssignTheme.Space.s) { _heroBadges(cert: cert, days: days, revoked: revoked, tone: tone) }
 			}
 
+			if _appleID.signedInAppleID != nil {
+				AssignUsageView(onDark: true)
+			}
+
 			HStack(spacing: AssignTheme.Space.s) {
 				NavigationLink {
 					CertificatesView()
@@ -371,7 +375,19 @@ struct HomeView: View {
 	@ViewBuilder
 	private func _recent() -> some View {
 		VStack(spacing: AssignTheme.Space.m) {
-			AssignSectionTitle(title: .localized("Recent apps"), systemImage: "clock")
+			HStack {
+				AssignSectionTitle(title: .localized("Recent apps"), systemImage: "clock")
+				if !_direct.records.isEmpty {
+					Button {
+						ExpiryReminders.refreshAll()
+					} label: {
+						Label(String.localized("Refresh all"), systemImage: "arrow.clockwise")
+							.font(.footnote.weight(.semibold))
+					}
+					.buttonStyle(AssignPillButtonStyle(prominent: false))
+					.fixedSize()
+				}
+			}
 			let apps = _recentApps
 			if apps.isEmpty {
 				AssignCard {
