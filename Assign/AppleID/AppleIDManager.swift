@@ -283,12 +283,13 @@ final class AppleIDManager: ObservableObject {
 
 	// MARK: Sign & install
 	/// Prepares an identity for the app and signs it with Assign's normal pipeline. Calls completion on the main queue.
-	func signAndInstall(_ app: AppInfoPresentable, completion: @escaping (Error?) -> Void) {
+	/// - Parameter edits: name, bundle ID and Separate copy settings from the signing screen.
+	func signAndInstall(_ app: AppInfoPresentable, edits: Options? = nil, icon: UIImage? = nil, completion: @escaping (Error?) -> Void) {
 		Task { @MainActor in
 			do {
 				guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
-				let identity = try await prepareIdentity(originalBundleID: original, appName: app.name ?? "App")
-				var options = OptionsManager.shared.options
+				let identity = try await prepareIdentity(originalBundleID: edits?.appIdentifier ?? original, appName: edits?.appName ?? app.name ?? "App")
+				var options = edits ?? OptionsManager.shared.options
 				options.appIdentifier = identity.bundleIdentifier
 				options.signingOption = .default
 				options.post_installAppAfterSigned = true
@@ -297,7 +298,7 @@ final class AppleIDManager: ObservableObject {
 					options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
 				}
 				status = .localized("Signing…")
-				FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in
+				FR.signPackageFile(app, using: options, icon: icon, certificate: identity.certificate) { error in
 					DispatchQueue.main.async {
 						self.status = nil
 						if error == nil {

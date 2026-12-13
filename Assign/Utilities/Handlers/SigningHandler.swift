@@ -11,6 +11,7 @@ import UIKit
 import OSLog
 
 final class SigningHandler: NSObject {
+	private var _separateStorage: [String: String] = [:]
 	private let _fileManager = FileManager.default
 	private let _uuid = UUID().uuidString
 	private var _movedAppPath: URL?
@@ -69,6 +70,9 @@ final class SigningHandler: NSObject {
 			let oldIdentifier = infoDictionary["CFBundleIdentifier"] as? String
 		{
 			try await _modifyPluginIdentifiers(old: oldIdentifier, new: identifier, for: movedAppPath)
+			if _options.separateCopy {
+				_prepareSeparateCopy(infoDictionary: infoDictionary, new: identifier, for: movedAppPath)
+			}
 		}
 		
 		try await _modifyDict(using: infoDictionary, with: _options, to: movedAppPath)
@@ -103,7 +107,7 @@ final class SigningHandler: NSObject {
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
-		if _options.mergeEntitlements && _options.appEntitlementsFile == nil {
+		if (_options.mergeEntitlements || _options.separateCopy) && _options.appEntitlementsFile == nil {
 			try await _mergeEntitlements(for: movedAppPath, with: _options)
 		}
 		
@@ -282,6 +286,80 @@ extension SigningHandler {
 			dictionary["CFBundleDisplayName"] = name
 			dictionary.write(toFile: plistURL.path, atomically: true)
 		}
+	}
+	
+	// MARK: Separate copy
+	
+	/// Old group and container names (from the app's own entitlements) and the unique names that replace them.
+	private var _separateMap: [String: String] {
+		get { _separateStorage }
+		set { _separateStorage = newValue }
+	}
+	
+	private static let _groupKey = "com.apple.security.application-groups"
+	private static let _containerKeys = ["com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"]
+	
+	/// Rewrites references to the old groups and iCloud containers in Info.plist files, so nothing points back at the original.
+	private func _prepareSeparateCopy(infoDictionary: NSMutableDictionary, new newID: String, for app: URL) {
+		var map: [String: String] = [:]
+		if
+			let executable = Bundle(url: app)?.executableURL,
+			let data = LCGetMachOEntitlements(executable.path),
+			let entitlements = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
+		{
+			for (i, group) in ((entitlements[Self._groupKey] as? [String]) ?? []).enumerated() {
+				map[group] = "group.\(newID)" + (i == 0 ? "" : ".\(i)")
+			}
+			for key in Self._containerKeys {
+				for (i, container) in ((entitlements[key] as? [String]) ?? []).enumerated() where map[container] == nil {
+					map[container] = "iCloud.\(newID)" + (i == 0 ? "" : ".\(i)")
+				}
+			}
+		}
+		_separateMap = map
+		guard !map.isEmpty else { return }
+		
+		func rewrite(_ value: Any) -> Any {
+			if let string = value as? String { return map[string] ?? string }
+			if let array = value as? [Any] { return array.map(rewrite) }
+			if let dict = value as? [String: Any] { return dict.mapValues(rewrite) }
+			return value
+		}
+		
+		if let rewritten = rewrite(infoDictionary as [AnyHashable: Any]) as? [AnyHashable: Any] {
+			infoDictionary.setDictionary(rewritten)
+		}
+		for bundleURL in _enumerateFiles(at: app, where: { $0.hasSuffix(".appex") }) {
+			let url = bundleURL.appendingPathComponent("Info.plist")
+			if let dict = NSDictionary(contentsOf: url) as? [String: Any],
+			   let rewritten = rewrite(dict) as? [String: Any] {
+				(rewritten as NSDictionary).write(to: url, atomically: true)
+			}
+		}
+	}
+	
+	/// Entitlements for a separate copy: unique groups, containers and keychain group, and no associated domains.
+	/// Keys the provisioning profile doesn't grant are left out, so iOS accepts the install.
+	private func _uniqueEntitlements(_ input: [String: Any], newID: String, team: String) -> [String: Any] {
+		var result = input
+		result.removeValue(forKey: "com.apple.developer.associated-domains")
+		result.removeValue(forKey: "com.apple.developer.associated-appclip-app-identifiers")
+		
+		if let groups = result[Self._groupKey] as? [Any] {
+			result[Self._groupKey] = groups.indices.map { "group.\(newID)" + ($0 == 0 ? "" : ".\($0)") }
+		}
+		for key in Self._containerKeys {
+			if let containers = result[key] as? [Any] {
+				result[key] = containers.indices.map { "iCloud.\(newID)" + ($0 == 0 ? "" : ".\($0)") }
+			}
+		}
+		if result["com.apple.developer.ubiquity-kvstore-identifier"] != nil {
+			result["com.apple.developer.ubiquity-kvstore-identifier"] = "\(team).\(newID)"
+		}
+		if result["keychain-access-groups"] != nil {
+			result["keychain-access-groups"] = ["\(team).\(newID)"]
+		}
+		return result
 	}
 	
 	private func _modifyPluginIdentifiers(
@@ -526,6 +604,10 @@ extension SigningHandler {
 			}
 			
 			baseDictionary["keychain-access-groups"] = updatedGroups
+		}
+		
+		if options.separateCopy, let newID = ourBundleIdentifer {
+			baseDictionary = _uniqueEntitlements(baseDictionary, newID: newID, team: ourTeamIdentifier)
 		}
 		
 		let plistData = try PropertyListSerialization.data(

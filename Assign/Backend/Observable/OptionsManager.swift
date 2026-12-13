@@ -119,6 +119,8 @@ struct Options: Codable, Equatable {
 	var injectIntoExtensions: Bool
 	/// If app should merge entitlements with the binary.
 	var mergeEntitlements: Bool
+	/// Makes the app fully independent of the original: unique IDs, groups and containers.
+	var separateCopy: Bool
 
 	// MARK: Experiments
 	
@@ -166,6 +168,7 @@ struct Options: Codable, Equatable {
 		changeLanguageFilesForCustomDisplayName: false,
 		injectIntoExtensions: false,
 		mergeEntitlements: false,
+		separateCopy: false,
 		
 		// MARK: Experiments
 		
