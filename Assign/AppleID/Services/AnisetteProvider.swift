@@ -55,8 +55,10 @@ actor AnisetteProvider {
 		let headers: [String: String]
 		do {
 			headers = try await v3Headers(server: server)
-		} catch {
-			// Some servers only speak v1 (GET / returns ready-made headers).
+		} catch let v3Error {
+			// Some servers only speak v1 (GET / returns ready-made headers). Once this device has a v3
+			// identity, never switch to the server's shared v1 identity: Apple would see a different device.
+			if AppleIDKeychain.getCodable(State.self, "anisette")?.adiPB != nil { throw v3Error }
 			headers = try await v1Headers(server: server)
 		}
 		cached = headers
@@ -64,9 +66,10 @@ actor AnisetteProvider {
 		return headers
 	}
 
+	/// Drops cached headers only. The stored machine identity is kept.
 	func reset() {
 		cached = nil
-		AppleIDKeychain.remove("anisette")
+		cachedAt = .distantPast
 	}
 
 	// MARK: v1
@@ -92,9 +95,11 @@ actor AnisetteProvider {
 		let (infoData, _) = try await URLSession.shared.data(from: infoURL)
 		let info = try JSONDecoder().decode(ClientInfo.self, from: infoData)
 
+		// The machine identifier is created once and kept in the Keychain for good. A different anisette
+		// server only needs new provisioning data (adiPB); the identifier, local user ID and device ID stay.
 		var state = AppleIDKeychain.getCodable(State.self, "anisette") ?? State(identifier: Data(AppleIDCrypto.randomBytes(16)), adiPB: nil, serverURL: server)
 		if state.serverURL != server {
-			state = State(identifier: Data(AppleIDCrypto.randomBytes(16)), adiPB: nil, serverURL: server)
+			state = State(identifier: state.identifier, adiPB: nil, serverURL: server)
 		}
 		if state.adiPB == nil {
 			state.adiPB = try await provision(server: server, info: info, identifier: state.identifier)

@@ -16,6 +16,7 @@ struct AppleIDView: View {
 	@State private var errorText: String?
 	@State private var manualUDID = DeviceUDID.manual ?? ""
 	@State private var anisetteURL = AnisetteProvider.serverURL
+	@State private var confirmRetry = false
 
 	var body: some View {
 		Form {
@@ -37,7 +38,7 @@ struct AppleIDView: View {
 						.autocorrectionDisabled()
 					SecureField(String.localized("Password"), text: $password)
 					Button {
-						signIn()
+						if manager.needsRetryConfirmation { confirmRetry = true } else { signIn() }
 					} label: {
 						HStack {
 							Text(String.localized("Sign In"))
@@ -63,21 +64,30 @@ struct AppleIDView: View {
 				if let resolved = DeviceUDID.resolve() {
 					LabeledContent(String.localized("UDID"), value: resolved.udid)
 						.font(.footnote)
+						.textSelection(.enabled)
 					LabeledContent(String.localized("Source"), value: resolved.source)
 				} else {
 					Text(String.localized("UDID unknown"))
 						.foregroundColor(.secondary)
 				}
-				TextField(String.localized("Enter UDID manually"), text: $manualUDID)
-					.textInputAutocapitalization(.never)
-					.autocorrectionDisabled()
-					.font(.footnote)
-					.onSubmit { DeviceUDID.manual = manualUDID }
-				Button(String.localized("Save UDID")) { DeviceUDID.manual = manualUDID }
+				// The UDID is read-only here. Manual entry is only offered when Assign doesn't know it at all
+				// (no installer file and no pairing file). Another device is chosen in "Sign for another device".
+				if DeviceUDID.resolve() == nil {
+					TextField(String.localized("Enter UDID manually"), text: $manualUDID)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
+						.font(.footnote)
+						.onSubmit { DeviceUDID.manual = manualUDID }
+					Button(String.localized("Save UDID")) { DeviceUDID.manual = manualUDID }
+				}
 			} header: {
 				Text(String.localized("This Device"))
 			} footer: {
-				Text(String.localized("Assign reads the UDID from your pairing file (Settings → Installation → Tunnel & Pairing). Without one, copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
+				if DeviceUDID.resolve() != nil {
+					Text(String.localized("Assign uses this iPhone's UDID automatically when you sign in and register this device. To sign for a different iPhone, use Sign for another device."))
+				} else {
+					Text(String.localized("The computer installer saves this iPhone's UDID in Assign. Without it, copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
+				}
 			}
 
 			Section {
@@ -98,6 +108,16 @@ struct AppleIDView: View {
 			}
 		}
 		.navigationTitle(String.localized("Apple ID"))
+		.confirmationDialog(
+			String.localized("Try signing in again?"),
+			isPresented: $confirmRetry,
+			titleVisibility: .visible
+		) {
+			Button(String.localized("Check my details and try again")) { signIn() }
+			Button(String.localized("Cancel"), role: .cancel) {}
+		} message: {
+			Text(String.localized("The last sign-in attempts failed. Repeated failed attempts can lock your Apple ID, so check the password and code first."))
+		}
 		.sheet(isPresented: Binding(
 			get: { manager.pendingTwoFactor != nil },
 			set: { if !$0 && manager.pendingTwoFactor != nil { manager.answerTwoFactor(nil) } }
@@ -140,8 +160,8 @@ struct TwoFactorView: View {
 					TextField(String.localized("6-digit code"), text: $code)
 						.keyboardType(.numberPad)
 						.textContentType(.oneTimeCode)
-					Button(String.localized("Verify")) { onAnswer(.submit(code)) }
-						.disabled(code.count < 6)
+					Button(String.localized("Verify")) { onAnswer(.submit(GSAClient.cleanCode(code))) }
+						.disabled(GSAClient.cleanCode(code).count < 6)
 				} footer: {
 					Text(request.method == .device
 						 ? String.localized("Enter the code shown on your other Apple devices.")
