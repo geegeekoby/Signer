@@ -51,7 +51,7 @@ struct LibraryCellView: View {
 		let isRegular = horizontalSizeClass != .compact
 		let isEditing = editMode?.wrappedValue == .active
 		
-		HStack(spacing: 18) {
+		HStack(spacing: AssignTheme.Space.m + 2) {
 			if isEditing {
 				Button {
 					_toggleSelection()
@@ -65,11 +65,18 @@ struct LibraryCellView: View {
 			
 			_appIcon(for: app)
 			
-			NBTitleWithSubtitleView(
-				title: app.name ?? .localized("Unknown"),
-				subtitle: _desc,
-				linelimit: 0
-			)
+			VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
+				Text(app.name ?? .localized("Unknown"))
+					.font(AssignFont.rowTitle)
+					.lineLimit(2)
+				Text(_desc)
+					.font(.caption)
+					.foregroundStyle(.secondary)
+					.lineLimit(1)
+				_statusBadge()
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.accessibilityElement(children: .combine)
 			
 			if !isEditing {
 				_buttonActions(for: app)
@@ -78,8 +85,8 @@ struct LibraryCellView: View {
 		.padding(isRegular ? 12 : 0)
 		.background(
 			isRegular
-				? RoundedRectangle(cornerRadius: 18, style: .continuous)
-				.fill(_isSelected && isEditing ? Color.accentColor.opacity(0.1) : Color(.quaternarySystemFill))
+				? RoundedRectangle(cornerRadius: AssignTheme.Radius.card, style: .continuous)
+				.fill(_isSelected && isEditing ? AssignTheme.accentSoft : AssignTheme.surface)
 				: nil
 		)
 		.contentShape(Rectangle())
@@ -93,6 +100,16 @@ struct LibraryCellView: View {
 				_actions(for: app)
 			}
 		}
+		.swipeActions(edge: .leading, allowsFullSwipe: true) {
+			if !isEditing {
+				Button(app.isSigned ? String.localized("Re-sign") : String.localized("Sign"), systemImage: "signature") {
+					AssignHaptics.tap()
+					selectedSigningAppPresenting = AnyApp(base: app)
+				}
+				.tint(AssignTheme.accent)
+			}
+		}
+		.animation(AssignTheme.spring, value: isEditing)
 		.contextMenu {
 			if !isEditing {
 				_contextActions(for: app)
@@ -125,7 +142,7 @@ struct LibraryCellView: View {
 	
 	private var _desc: String {
 		if let version = app.version, let id = app.identifier {
-			return "\(version) • \(id)"
+			return "\(version) · \(id)"
 		} else {
 			return .localized("Unknown")
 		}
@@ -135,6 +152,39 @@ struct LibraryCellView: View {
 
 // MARK: - Extension: View
 extension LibraryCellView {
+	private var _daysLeft: Int? {
+		AssignExpiry.daysLeft(Storage.shared.getCertificate(from: app)?.expiration)
+	}
+
+	@ViewBuilder
+	private func _statusBadge() -> some View {
+		if app.isSigned {
+			let days = _daysLeft
+			if certRevoked || days != nil {
+				AssignBadge(
+					text: AssignExpiry.label(days: days, revoked: certRevoked),
+					systemImage: AssignExpiry.icon(days: days, revoked: certRevoked),
+					tone: AssignExpiry.tone(days: days, revoked: certRevoked)
+				)
+			} else {
+				AssignBadge(text: .localized("Signed"), tone: .success)
+			}
+		} else if updateManager.update(for: app) != nil {
+			AssignBadge(text: .localized("Update available"), systemImage: "arrow.down.circle.fill", tone: .info)
+		}
+	}
+
+	private func _pill(_ title: String, prominent: Bool) -> some View {
+		Text(title)
+			.font(.system(.subheadline, design: .rounded).weight(.bold))
+			.lineLimit(1)
+			.foregroundStyle(prominent ? Color.white : AssignTheme.accent)
+			.padding(.horizontal, AssignTheme.Space.m + 2)
+			.padding(.vertical, AssignTheme.Space.s - 1)
+			.background(Capsule().fill(prominent ? AnyShapeStyle(AssignTheme.accentGradient) : AnyShapeStyle(AssignTheme.accentSoft)))
+			.fixedSize()
+	}
+
 	private func _appIcon(for app: AppInfoPresentable) -> some View {
 		FRAppIconView(app: app, size: 57)
 			.overlay(alignment: .topTrailing) {
@@ -231,42 +281,26 @@ extension LibraryCellView {
 						_signedUpdateConfirmation = update
 						_isSignedUpdateConfirmationPresented = true
 					} label: {
-						FRExpirationPillView(
-							title: .localized("Install"),
-							revoked: certRevoked,
-							expiration: certInfo
-						)
+						_pill(.localized("Install"), prominent: true)
 					}
 				} else {
 					Button {
 						_startUpdateDownload(update)
 					} label: {
-						FRExpirationPillView(
-							title: .localized("Update"),
-							revoked: false,
-							expiration: nil
-						)
+						_pill(.localized("Update"), prominent: false)
 					}
 				}
 			} else if app.isSigned {
 				Button {
 					selectedInstallAppPresenting = AnyApp(base: app)
 				} label: {
-					FRExpirationPillView(
-						title: .localized("Install"),
-						revoked: certRevoked,
-						expiration: certInfo
-					)
+					_pill(.localized("Install"), prominent: true)
 				}
 			} else {
 				Button {
 					selectedSigningAppPresenting = AnyApp(base: app)
 				} label: {
-					FRExpirationPillView(
-						title: .localized("Sign"),
-						revoked: false,
-						expiration: nil
-					)
+					_pill(.localized("Sign"), prominent: false)
 				}
 			}
 		}

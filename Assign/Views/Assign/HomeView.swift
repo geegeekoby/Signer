@@ -9,7 +9,7 @@ import SwiftUI
 import CoreData
 import NimbleViews
 
-/// Dashboard: identity health, quick actions and recent apps.
+/// Dashboard: identity health, the main actions and recent apps.
 struct HomeView: View {
 	@AppStorage("Assign.selectedCert") private var _storedSelectedCert: Int = 0
 	@ObservedObject private var _appleID = AppleIDManager.shared
@@ -47,33 +47,36 @@ struct HomeView: View {
 	}
 
 	private var _recentApps: [AppInfoPresentable] {
-		let signed: [(Date, AppInfoPresentable)] = _signedApps.prefix(6).map { ($0.date ?? .distantPast, $0 as AppInfoPresentable) }
-		let imported: [(Date, AppInfoPresentable)] = _importedApps.prefix(6).map { ($0.date ?? .distantPast, $0 as AppInfoPresentable) }
-		return (signed + imported).sorted { $0.0 > $1.0 }.prefix(6).map { $0.1 }
+		let signed: [(Date, AppInfoPresentable)] = _signedApps.prefix(5).map { ($0.date ?? .distantPast, $0 as AppInfoPresentable) }
+		let imported: [(Date, AppInfoPresentable)] = _importedApps.prefix(5).map { ($0.date ?? .distantPast, $0 as AppInfoPresentable) }
+		return (signed + imported).sorted { $0.0 > $1.0 }.prefix(5).map { $0.1 }
 	}
 
 	var body: some View {
 		NavigationStack {
 			ScrollView {
-				VStack(spacing: 18) {
+				VStack(spacing: AssignTheme.Space.xl) {
 					_identityCard()
-					_quickActions()
+					_primaryActions()
 					_stats()
 					_recent()
 				}
-				.padding(.horizontal)
-				.padding(.bottom, 24)
+				.padding(.horizontal, AssignTheme.Space.l)
+				.padding(.top, AssignTheme.Space.xs)
+				.padding(.bottom, AssignTheme.Space.l)
 			}
-			.background(Color(.systemGroupedBackground).ignoresSafeArea())
+			.assignTabBarClearance()
+			.background(AssignTheme.background.ignoresSafeArea())
 			.navigationTitle(.localized("Home"))
 			.toolbar {
 				ToolbarItem(placement: .topBarTrailing) {
 					Button {
+						AssignHaptics.tap()
 						_isSettingsPresenting = true
 					} label: {
-						Image(systemName: "gearshape.fill")
+						Image(systemName: "gearshape")
 					}
-					.accessibilityLabel(.localized("Settings"))
+					.accessibilityLabel(Text(String.localized("Settings")))
 				}
 			}
 			.sheet(isPresented: $_isSettingsPresenting) {
@@ -89,27 +92,32 @@ struct HomeView: View {
 							let dl = _downloadManager.startArchive(from: url, id: id)
 							try? _downloadManager.handlePachageFile(url: url, dl: dl)
 						}
+						if !urls.isEmpty { AssignHaptics.success() }
 					}
 				)
 				.ignoresSafeArea()
 			}
 			.alert(.localized("Import from URL"), isPresented: $_isURLPresenting) {
-				TextField(.localized("URL"), text: $_urlString)
+				TextField(.localized("https://…/app.ipa"), text: $_urlString)
 					.textInputAutocapitalization(.never)
+					.keyboardType(.URL)
 				Button(.localized("Cancel"), role: .cancel) { _urlString = "" }
-				Button(.localized("OK")) {
-					if let url = URL(string: _urlString) {
+				Button(.localized("Download")) {
+					if let url = URL(string: _urlString.trimmingCharacters(in: .whitespacesAndNewlines)) {
 						_ = _downloadManager.startDownload(from: url, id: "AssignManualDownload_\(UUID().uuidString)")
+						AssignHaptics.success()
 					}
 					_urlString = ""
 				}
+			} message: {
+				Text(String.localized("Paste a direct link to an .ipa file."))
 			}
 			.fullScreenCover(item: $_signingApp) { app in
 				SigningView(app: app.base)
 			}
 			.sheet(item: $_installApp) { app in
 				InstallPreviewView(app: app.base, isSharing: app.archive)
-					.presentationDetents([.height(200)])
+					.presentationDetents([.height(InstallPreviewView.sheetHeight)])
 					.presentationDragIndicator(.visible)
 			}
 		}
@@ -122,75 +130,106 @@ struct HomeView: View {
 		let decoded = cert.flatMap { Storage.shared.getProvisionFileDecoded(for: $0) }
 		let days = AssignExpiry.daysLeft(cert?.expiration)
 		let revoked = cert?.revoked == true
-		let tone = AssignExpiry.color(days: days, revoked: revoked)
+		let tone = AssignExpiry.tone(days: days, revoked: revoked)
 
-		VStack(alignment: .leading, spacing: 14) {
-			HStack(alignment: .top) {
-				VStack(alignment: .leading, spacing: 4) {
+		VStack(alignment: .leading, spacing: AssignTheme.Space.l) {
+			HStack(alignment: .top, spacing: AssignTheme.Space.m) {
+				VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
 					Text(.localized("Signing identity"))
-						.font(.caption.weight(.semibold))
+						.font(AssignFont.overline)
 						.textCase(.uppercase)
-						.foregroundStyle(.white.opacity(0.7))
-					Text(cert?.nickname ?? decoded?.Name ?? String.localized("No certificate yet"))
-						.font(.system(.title2, design: .rounded).weight(.bold))
+						.tracking(0.6)
+						.foregroundStyle(.white.opacity(0.65))
+					Text(cert?.nickname ?? decoded?.Name ?? String.localized("Not set up yet"))
+						.font(AssignFont.title)
 						.foregroundStyle(.white)
 						.lineLimit(2)
+						.minimumScaleFactor(0.8)
 					if let team = decoded?.TeamName {
-						Text(team).font(.footnote).foregroundStyle(.white.opacity(0.7))
-					}
-				}
-				Spacer()
-				Image(systemName: cert == nil ? "seal" : (revoked ? "xmark.seal.fill" : "checkmark.seal.fill"))
-					.font(.system(size: 34, weight: .semibold))
-					.foregroundStyle(cert == nil ? .white.opacity(0.6) : tone)
-			}
-
-			if cert != nil {
-				HStack(spacing: 8) {
-					Circle().fill(tone).frame(width: 8, height: 8)
-					Text(AssignExpiry.label(days: days, revoked: revoked))
-						.font(.subheadline.weight(.semibold))
-						.foregroundStyle(.white)
-					if let exp = cert?.expiration {
-						Text("· \(exp.formatted(date: .abbreviated, time: .omitted))")
-							.font(.subheadline)
+						Text(team).font(.footnote).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+					} else if cert == nil {
+						Text(.localized("Add a certificate or sign in with an Apple ID to start signing."))
+							.font(.footnote)
 							.foregroundStyle(.white.opacity(0.7))
+							.fixedSize(horizontal: false, vertical: true)
 					}
 				}
+				Spacer(minLength: 0)
+				Image(systemName: cert == nil ? "seal" : AssignExpiry.icon(days: days, revoked: revoked))
+					.font(.system(size: 30, weight: .semibold))
+					.foregroundStyle(cert == nil ? Color.white.opacity(0.5) : tone.color)
+					.accessibilityHidden(true)
 			}
 
-			HStack(spacing: 10) {
+			HStack(spacing: AssignTheme.Space.s) {
+				if cert != nil {
+					AssignBadge(text: AssignExpiry.label(days: days, revoked: revoked), tone: tone, onDark: true)
+				}
+				AssignBadge(
+					text: _appleID.signedInAppleID == nil ? String.localized("Apple ID off") : String.localized("Apple ID on"),
+					systemImage: _appleID.signedInAppleID == nil ? "person.crop.circle" : "person.crop.circle.badge.checkmark",
+					tone: _appleID.signedInAppleID == nil ? .neutral : .success,
+					onDark: true
+				)
+			}
+
+			HStack(spacing: AssignTheme.Space.s) {
 				NavigationLink {
 					CertificatesView()
 				} label: {
 					Label(cert == nil ? String.localized("Add Certificate") : String.localized("Certificates"), systemImage: "person.text.rectangle")
+						.lineLimit(1)
 				}
 				.buttonStyle(AssignPillButtonStyle())
 				NavigationLink {
 					AppleIDView()
 				} label: {
 					Label(_appleID.signedInAppleID == nil ? String.localized("Use Apple ID") : String.localized("Apple ID"), systemImage: "person.crop.circle")
+						.lineLimit(1)
 				}
-				.buttonStyle(AssignPillButtonStyle(prominent: false))
+				.buttonStyle(_HeroSecondaryPill())
 			}
 		}
-		.padding(18)
+		.padding(AssignTheme.Space.xl)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.background(
-			RoundedRectangle(cornerRadius: 26, style: .continuous).fill(AssignTheme.heroGradient)
+			ZStack(alignment: .topTrailing) {
+				RoundedRectangle(cornerRadius: AssignTheme.Radius.hero, style: .continuous).fill(AssignTheme.heroGradient)
+				Circle()
+					.fill(AssignTheme.accent.opacity(0.35))
+					.frame(width: 180, height: 180)
+					.blur(radius: 60)
+					.offset(x: 50, y: -60)
+					.accessibilityHidden(true)
+			}
+			.clipShape(RoundedRectangle(cornerRadius: AssignTheme.Radius.hero, style: .continuous))
 		)
-		.padding(.top, 4)
+		.environment(\.colorScheme, .dark)
+		.accessibilityElement(children: .contain)
 	}
 
-	// MARK: Quick actions
+	// MARK: Actions
 	@ViewBuilder
-	private func _quickActions() -> some View {
-		VStack(spacing: 10) {
-			AssignSectionTitle(title: .localized("Quick actions"), systemImage: "bolt.fill")
-			LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-				_actionTile(.localized("Import IPA"), systemImage: "square.and.arrow.down.fill") { _isImportingPresenting = true }
-				_actionTile(.localized("From URL"), systemImage: "link") { _isURLPresenting = true }
-				_actionTile(.localized("Quick Sign"), systemImage: "signature") {
+	private func _primaryActions() -> some View {
+		VStack(spacing: AssignTheme.Space.m) {
+			Button {
+				AssignHaptics.tap()
+				_isImportingPresenting = true
+			} label: {
+				Label(String.localized("Import IPA"), systemImage: "square.and.arrow.down.fill")
+			}
+			.buttonStyle(AssignPrimaryButtonStyle())
+			.accessibilityHint(Text(String.localized("Choose an .ipa from Files")))
+
+			LazyVGrid(columns: [GridItem(.flexible(), spacing: AssignTheme.Space.m), GridItem(.flexible(), spacing: AssignTheme.Space.m)], spacing: AssignTheme.Space.m) {
+				_actionTile(.localized("From URL"), subtitle: .localized("Paste a link"), systemImage: "link") {
+					_isURLPresenting = true
+				}
+				_actionTile(
+					.localized("Quick Sign"),
+					subtitle: _importedApps.first?.name ?? String.localized("Latest import"),
+					systemImage: "signature"
+				) {
 					if let latest = _importedApps.first {
 						_signingApp = AnyApp(base: latest)
 					} else {
@@ -200,117 +239,159 @@ struct HomeView: View {
 				NavigationLink {
 					AssignAppsView()
 				} label: {
-					_tileLabel(.localized("Assign Apps"), systemImage: "square.stack.3d.up.fill")
+					_tileLabel(.localized("Assign Apps"), subtitle: .localized("Run inside Assign"), systemImage: "square.stack.3d.up.fill")
 				}
-				.buttonStyle(.plain)
+				.buttonStyle(AssignPressableStyle())
+				NavigationLink {
+					SignForDeviceView()
+				} label: {
+					_tileLabel(.localized("Another device"), subtitle: .localized("Sign only"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+				}
+				.buttonStyle(AssignPressableStyle())
 			}
-			NavigationLink {
-				SignForDeviceView()
-			} label: {
-				_tileLabel(.localized("Sign for another device"), systemImage: "iphone.gen3.radiowaves.left.and.right")
-			}
-			.buttonStyle(.plain)
 		}
 	}
 
-	private func _actionTile(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-		Button(action: action) {
-			_tileLabel(title, systemImage: systemImage)
+	private func _actionTile(_ title: String, subtitle: String, systemImage: String, action: @escaping () -> Void) -> some View {
+		Button {
+			AssignHaptics.tap()
+			action()
+		} label: {
+			_tileLabel(title, subtitle: subtitle, systemImage: systemImage)
 		}
-		.buttonStyle(.plain)
+		.buttonStyle(AssignPressableStyle())
 	}
 
-	private func _tileLabel(_ title: String, systemImage: String) -> some View {
-		HStack(spacing: 10) {
-			Image(systemName: systemImage)
-				.font(.system(size: 17, weight: .semibold))
-				.foregroundStyle(.white)
-				.frame(width: 34, height: 34)
-				.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AssignTheme.accentGradient))
-			Text(title)
-				.font(.system(.subheadline, design: .rounded).weight(.semibold))
-				.foregroundStyle(.primary)
-			Spacer(minLength: 0)
+	private func _tileLabel(_ title: String, subtitle: String, systemImage: String) -> some View {
+		VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
+			AssignIconTile(systemImage: systemImage, size: 34, filled: false)
+			VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+				Text(title)
+					.font(AssignFont.label)
+					.foregroundStyle(.primary)
+					.lineLimit(1)
+				Text(subtitle)
+					.font(.caption)
+					.foregroundStyle(.secondary)
+					.lineLimit(1)
+			}
 		}
-		.padding(12)
-		.background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+		.padding(AssignTheme.Space.m + 2)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.assignCardBackground(radius: AssignTheme.Radius.card - 2)
+		.contentShape(Rectangle())
+		.accessibilityElement(children: .combine)
+		.accessibilityAddTraits(.isButton)
 	}
 
 	// MARK: Stats
 	@ViewBuilder
 	private func _stats() -> some View {
-		HStack(spacing: 10) {
-			_stat(_importedApps.count, .localized("Unsigned"), "shippingbox")
-			_stat(_signedApps.count, .localized("Signed"), "checkmark.seal")
-			_stat(_hosted.apps.count, .localized("In Assign"), "play.rectangle")
+		HStack(spacing: 0) {
+			_stat(_importedApps.count, .localized("Unsigned"))
+			Divider().frame(height: 28)
+			_stat(_signedApps.count, .localized("Signed"))
+			Divider().frame(height: 28)
+			_stat(_hosted.apps.count, .localized("In Assign"))
 		}
+		.padding(.vertical, AssignTheme.Space.m)
+		.assignCardBackground()
 	}
 
-	private func _stat(_ value: Int, _ title: String, _ icon: String) -> some View {
-		VStack(alignment: .leading, spacing: 4) {
-			Image(systemName: icon).foregroundStyle(AssignTheme.accent)
-			Text("\(value)").font(.system(.title2, design: .rounded).weight(.bold))
+	private func _stat(_ value: Int, _ title: String) -> some View {
+		VStack(spacing: AssignTheme.Space.xxs) {
+			Text("\(value)")
+				.font(.system(.title3, design: .rounded).weight(.bold))
+				.contentTransition(.numericText())
 			Text(title).font(.caption).foregroundStyle(.secondary)
 		}
-		.padding(12)
-		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+		.frame(maxWidth: .infinity)
+		.accessibilityElement(children: .combine)
 	}
 
 	// MARK: Recent
 	@ViewBuilder
 	private func _recent() -> some View {
-		VStack(spacing: 10) {
-			AssignSectionTitle(title: .localized("Recent apps"), systemImage: "clock.fill")
+		VStack(spacing: AssignTheme.Space.m) {
+			AssignSectionTitle(title: .localized("Recent apps"), systemImage: "clock")
 			let apps = _recentApps
 			if apps.isEmpty {
 				AssignCard {
 					AssignEmptyState(
 						systemImage: "shippingbox",
 						title: .localized("Nothing here yet"),
-						message: .localized("Import an IPA or grab one from Discover to get started.")
-					) {
-						Button(.localized("Import IPA")) { _isImportingPresenting = true }
-							.buttonStyle(AssignPillButtonStyle())
-					}
+						message: .localized("Import an IPA or grab one from Discover.")
+					)
 				}
 			} else {
-				AssignCard(padding: 6) {
+				AssignCard(padding: AssignTheme.Space.xs) {
 					ForEach(Array(apps.enumerated()), id: \.offset) { index, app in
-						Button {
-							if app.isSigned {
-								_installApp = AnyApp(base: app)
-							} else {
-								_signingApp = AnyApp(base: app)
-							}
-						} label: {
-							HStack(spacing: 12) {
-								FRAppIconView(app: app, size: 44)
-								VStack(alignment: .leading, spacing: 2) {
-									Text(app.name ?? .localized("Unknown"))
-										.font(.system(.body, design: .rounded).weight(.semibold))
-										.foregroundStyle(.primary)
-									Text([app.version, app.identifier].compactMap { $0 }.joined(separator: " · "))
-										.font(.caption)
-										.foregroundStyle(.secondary)
-										.lineLimit(1)
-								}
-								Spacer()
-								Text(app.isSigned ? String.localized("Install") : String.localized("Sign"))
-									.font(.caption.weight(.bold))
-									.padding(.horizontal, 12)
-									.padding(.vertical, 6)
-									.foregroundStyle(app.isSigned ? Color.white : AssignTheme.accent)
-									.background(Capsule().fill(app.isSigned ? AnyShapeStyle(AssignTheme.accentGradient) : AnyShapeStyle(AssignTheme.accent.opacity(0.15))))
-							}
-							.padding(10)
-							.contentShape(Rectangle())
-						}
-						.buttonStyle(.plain)
-						if index < apps.count - 1 { Divider().padding(.leading, 66) }
+						_recentRow(app)
+						if index < apps.count - 1 { Divider().padding(.leading, 68) }
 					}
 				}
 			}
 		}
+	}
+
+	private func _recentRow(_ app: AppInfoPresentable) -> some View {
+		let cert = app.isSigned ? Storage.shared.getCertificate(from: app) : nil
+		let days = AssignExpiry.daysLeft(cert?.expiration)
+		let revoked = cert?.revoked == true
+
+		return Button {
+			AssignHaptics.tap()
+			if app.isSigned {
+				_installApp = AnyApp(base: app)
+			} else {
+				_signingApp = AnyApp(base: app)
+			}
+		} label: {
+			HStack(spacing: AssignTheme.Space.m) {
+				FRAppIconView(app: app, size: 44)
+				VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+					Text(app.name ?? .localized("Unknown"))
+						.font(AssignFont.rowTitle)
+						.foregroundStyle(.primary)
+						.lineLimit(1)
+					HStack(spacing: AssignTheme.Space.xs) {
+						if let version = app.version {
+							Text(version).font(.caption).foregroundStyle(.secondary)
+						}
+						if app.isSigned, let short = AssignExpiry.short(days: days, revoked: revoked) {
+							AssignBadge(text: short, tone: AssignExpiry.tone(days: days, revoked: revoked))
+						} else if !app.isSigned {
+							AssignBadge(text: .localized("Unsigned"), tone: .neutral)
+						}
+					}
+				}
+				Spacer(minLength: AssignTheme.Space.s)
+				Text(app.isSigned ? String.localized("Install") : String.localized("Sign"))
+					.font(.caption.weight(.bold))
+					.padding(.horizontal, AssignTheme.Space.m)
+					.padding(.vertical, AssignTheme.Space.xs + 2)
+					.foregroundStyle(app.isSigned ? Color.white : AssignTheme.accent)
+					.background(Capsule().fill(app.isSigned ? AnyShapeStyle(AssignTheme.accentGradient) : AnyShapeStyle(AssignTheme.accentSoft)))
+			}
+			.padding(AssignTheme.Space.m)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(AssignPressableStyle())
+		.accessibilityElement(children: .combine)
+		.accessibilityHint(Text(app.isSigned ? String.localized("Installs the app") : String.localized("Opens signing options")))
+	}
+}
+
+/// Translucent pill for the dark hero card.
+private struct _HeroSecondaryPill: ButtonStyle {
+	func makeBody(configuration: Configuration) -> some View {
+		configuration.label
+			.font(AssignFont.label)
+			.padding(.horizontal, AssignTheme.Space.l)
+			.padding(.vertical, AssignTheme.Space.s + 2)
+			.foregroundStyle(.white)
+			.background(Capsule().fill(Color.white.opacity(configuration.isPressed ? 0.22 : 0.14)))
+			.scaleEffect(configuration.isPressed ? 0.96 : 1)
+			.animation(AssignTheme.spring, value: configuration.isPressed)
 	}
 }

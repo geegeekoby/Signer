@@ -36,23 +36,26 @@ struct InstallPreviewView: View {
 	
 	// MARK: Body
 	var body: some View {
-		let cornerRadius = {
-			if #available(iOS 26.0, *) {
-				28.0
-			} else {
-				10.5
+		VStack(alignment: .leading, spacing: AssignTheme.Space.l) {
+			HStack(spacing: AssignTheme.Space.m) {
+				InstallProgressView(app: app, viewModel: viewModel)
+					.frame(width: 60, height: 60)
+				VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
+					Text(app.name ?? .localized("Unknown"))
+						.font(AssignFont.rowTitle)
+						.lineLimit(1)
+					_status()
+				}
+				Spacer(minLength: 0)
 			}
-		}()
-		
-		ZStack {
-			InstallProgressView(app: app, viewModel: viewModel)
-			_status()
 			_button()
 		}
-		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-		.background(Color(UIColor.secondarySystemBackground))
-		.cornerRadius(cornerRadius)
-		.padding()
+		.padding(AssignTheme.Space.xl)
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+		.background(AssignTheme.surface.ignoresSafeArea())
+		.onChange(of: viewModel.isCompleted) { done in
+			if done { AssignHaptics.success() }
+		}
 		.sheet(isPresented: $_isWebviewPresenting) {
 			SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
 		}
@@ -109,30 +112,63 @@ struct InstallPreviewView: View {
 		}
 	}
 	
+	static let sheetHeight: CGFloat = 220
+
+	private var _tone: AssignTone {
+		switch viewModel.status {
+		case .completed: return .success
+		case .broken: return .danger
+		case .ready: return .info
+		default: return .accent
+		}
+	}
+
+	private var _isWorking: Bool {
+		switch viewModel.status {
+		case .completed, .broken: return false
+		default: return true
+		}
+	}
+
 	@ViewBuilder
 	private func _status() -> some View {
-		Label(viewModel.statusLabel, systemImage: viewModel.statusImage)
-			.padding()
-			.labelStyle(.titleAndIcon)
-			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-			.animation(.smooth, value: viewModel.statusImage)
+		HStack(spacing: AssignTheme.Space.s) {
+			AssignBadge(text: isSharing && _isWorking ? String.localized("Preparing") : viewModel.statusLabel, systemImage: viewModel.statusImage, tone: _tone)
+			if _isWorking {
+				Text(verbatim: "\(Int(viewModel.overallProgress * 100))%")
+					.font(.caption.monospacedDigit())
+					.foregroundStyle(.secondary)
+			}
+		}
+		.animation(AssignTheme.spring, value: viewModel.statusImage)
+		.accessibilityElement(children: .combine)
+		.accessibilityLabel(Text(String.localized("Status: %@", arguments: viewModel.statusLabel)))
 	}
 	
 	@ViewBuilder
 	private func _button() -> some View {
 		ZStack {
-			if viewModel.isCompleted {
+			if viewModel.isCompleted && !isSharing {
 				Button {
+					AssignHaptics.tap()
 					UIApplication.openApp(with: app.identifier ?? "")
 				} label: {
-					NBButton("Open", systemImage: "", style: .text)
+					Label(String.localized("Open"), systemImage: "arrow.up.forward.app")
 				}
-				.padding()
-				.compatTransition()
+				.buttonStyle(AssignPrimaryButtonStyle())
+				.transition(.move(edge: .bottom).combined(with: .opacity))
+			} else {
+				VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
+					ProgressView(value: viewModel.overallProgress)
+						.tint(AssignTheme.accent)
+					Text(isSharing ? String.localized("Packaging the app for export.") : String.localized("Keep Assign open until the install finishes."))
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+				}
+				.transition(.opacity)
 			}
 		}
-		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-		.animation(.easeInOut(duration: 0.3), value: viewModel.isCompleted)
+		.animation(AssignTheme.spring, value: viewModel.isCompleted)
 	}
 	
 	private func _install() {

@@ -23,32 +23,19 @@ struct SettingsView: View {
 			Form {
 				_header()
 				
-				NBSection(.localized("Identity")) {
+				NBSection(.localized("Signing")) {
 					NavigationLink(destination: CertificatesView()) {
 						_label(.localized("Certificates"), "person.text.rectangle.fill")
 					}
 					NavigationLink(destination: AppleIDView()) {
 						_label(.localized("Apple ID"), "person.crop.circle.fill")
 					}
-					NavigationLink(destination: AssignAppsView()) {
-						_label(.localized("Assign Apps"), "square.stack.3d.up.fill")
-					}
-				} footer: {
-					Text(.localized("Certificates you own, Apple ID signing, and apps that run inside Assign."))
-				}
-				
-				NBSection(.localized("Protection")) {
-					NavigationLink(destination: ShieldView()) {
-						_label(.localized("Assign Shield"), "checkmark.shield.fill")
-					}
-				} footer: {
-					Text(.localized("A DNS profile that stops Apple revoking your signed apps."))
-				}
-				
-				NBSection(.localized("Signing & Install")) {
 					NavigationLink(destination: ConfigurationView()) {
 						_label(.localized("Signing Defaults"), "signature")
 					}
+				}
+				
+				NBSection(.localized("Installing")) {
 					NavigationLink(destination: InstallationView()) {
 						_label(.localized("Installation"), "arrow.down.app.fill")
 					}
@@ -58,31 +45,40 @@ struct SettingsView: View {
 					NavigationLink(destination: SignForDeviceView()) {
 						_label(.localized("Sign for another device"), "iphone.gen3.radiowaves.left.and.right")
 					}
-					NavigationLink(destination: ArchiveView()) {
-						_label(.localized("Archive & Compression"), "archivebox.fill")
+				}
+				
+				NBSection(.localized("Apps & Protection")) {
+					NavigationLink(destination: AssignAppsView()) {
+						_label(.localized("Assign Apps"), "square.stack.3d.up.fill")
+					}
+					NavigationLink(destination: ShieldView()) {
+						_label(.localized("Assign Shield"), "checkmark.shield.fill", tint: AssignTheme.info)
 					}
 				} footer: {
-					Text(.localized("Default signing options, how apps get installed, and zip compression."))
+					Text(.localized("Shield is a DNS profile that helps stop Apple revoking signed apps."))
 				}
 				
 				NBSection(.localized("Look & Feel")) {
 					NavigationLink(destination: AppearanceView()) {
-						_label(.localized("Appearance"), "paintpalette.fill")
+						_label(.localized("Appearance"), "paintpalette.fill", tint: Color.purple)
 					}
 					NavigationLink(destination: AppIconView(currentIcon: $_currentIcon)) {
-						_label(.localized("App Icon"), "app.badge.fill")
+						_label(.localized("App Icon"), "app.badge.fill", tint: Color.purple)
 					}
 				}
 				
-				NBSection(.localized("Files")) {
+				NBSection(.localized("Storage")) {
+					NavigationLink(destination: ArchiveView()) {
+						_label(.localized("Archive & Compression"), "archivebox.fill", tint: Color.gray)
+					}
 					Button { UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!) } label: {
-						_label(.localized("Open Documents"), "folder.fill")
+						_label(.localized("Open Documents"), "folder.fill", tint: Color.gray, external: true)
 					}
 					Button { UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!) } label: {
-						_label(.localized("Open Archives"), "archivebox.circle.fill")
+						_label(.localized("Open Archives"), "archivebox.circle.fill", tint: Color.gray, external: true)
 					}
 					Button { UIApplication.open(FileManager.default.certificates.toSharedDocumentsURL()!) } label: {
-						_label(.localized("Open Certificates"), "lock.doc.fill")
+						_label(.localized("Open Certificates"), "lock.doc.fill", tint: Color.gray, external: true)
 					}
 				}
 				
@@ -126,15 +122,18 @@ extension SettingsView {
 		}
 	}
 	
-	private func _label(_ title: String, _ icon: String, tint: Color = AssignTheme.accent) -> some View {
-		Label {
+	private func _label(_ title: String, _ icon: String, tint: Color = AssignTheme.accent, external: Bool = false) -> some View {
+		HStack(spacing: AssignTheme.Space.m) {
+			AssignIconTile(systemImage: icon, tint: tint, size: 29)
 			Text(title).foregroundStyle(.primary)
-		} icon: {
-			Image(systemName: icon)
-				.font(.system(size: 13, weight: .semibold))
-				.foregroundStyle(.white)
-				.frame(width: 28, height: 28)
-				.background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint))
+			if external {
+				Spacer(minLength: 0)
+				Image(systemName: "arrow.up.forward")
+					.font(.footnote.weight(.semibold))
+					.foregroundStyle(.tertiary)
+					.accessibilityHidden(true)
+			}
 		}
+		.accessibilityElement(children: .combine)
 	}
 }

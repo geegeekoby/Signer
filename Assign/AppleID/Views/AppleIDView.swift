@@ -17,58 +17,130 @@ struct AppleIDView: View {
 	@State private var manualUDID = DeviceUDID.manual ?? ""
 	@State private var anisetteURL = AnisetteProvider.serverURL
 	@State private var confirmRetry = false
+	@State private var showAdvanced = false
 
 	var body: some View {
 		Form {
 			if let signedIn = manager.signedInAppleID {
 				Section {
-					LabeledContent(String.localized("Apple ID"), value: signedIn)
-					if let team = manager.teamName {
-						LabeledContent(String.localized("Team"), value: team)
+					HStack(spacing: AssignTheme.Space.m) {
+						AssignIconTile(systemImage: "person.crop.circle.badge.checkmark", tint: AssignTheme.success, size: 44, filled: false)
+						VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+							Text(signedIn)
+								.font(AssignFont.rowTitle)
+								.lineLimit(1)
+								.minimumScaleFactor(0.8)
+								.textSelection(.enabled)
+							if let team = manager.teamName {
+								Text(team).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+							}
+						}
+						Spacer(minLength: 0)
+						AssignBadge(text: String.localized("Signed in"), tone: .success)
 					}
-					Button(String.localized("Sign Out"), role: .destructive) { manager.signOut() }
+					.padding(.vertical, AssignTheme.Space.xs)
+					.accessibilityElement(children: .combine)
+					Button(role: .destructive) {
+						AssignHaptics.warning()
+						manager.signOut()
+					} label: {
+						Label(String.localized("Sign Out"), systemImage: "rectangle.portrait.and.arrow.right")
+					}
 				} footer: {
-					Text(String.localized("Your password and session are kept only in this device's Keychain."))
+					Text(String.localized("Your password and session stay in this iPhone's Keychain."))
 				}
 			} else {
 				Section {
+					HStack(alignment: .top, spacing: AssignTheme.Space.m) {
+						AssignIconTile(systemImage: "person.crop.circle.fill", size: 40)
+						VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+							Text(String.localized("Sign in with an Apple ID"))
+								.font(AssignFont.rowTitle)
+							Text(String.localized("Free or paid. A spare Apple ID is safest."))
+								.font(.footnote)
+								.foregroundStyle(.secondary)
+						}
+						Spacer(minLength: 0)
+						AssignInfoButton(
+							title: String.localized("How Apple ID signing works"),
+							message: String.localized("Assign creates a development certificate, registers this device and makes a provisioning profile for each app you sign. Free accounts: apps last 7 days, 3 active apps, 10 App IDs a week.")
+						)
+					}
+					.padding(.vertical, AssignTheme.Space.xs)
+
 					TextField(String.localized("Apple ID (email)"), text: $appleID)
 						.textInputAutocapitalization(.never)
 						.keyboardType(.emailAddress)
+						.textContentType(.username)
 						.autocorrectionDisabled()
 					SecureField(String.localized("Password"), text: $password)
+						.textContentType(.password)
+						.onSubmit { _attemptSignIn() }
+				}
+
+				Section {
 					Button {
-						if manager.needsRetryConfirmation { confirmRetry = true } else { signIn() }
+						_attemptSignIn()
 					} label: {
-						HStack {
-							Text(String.localized("Sign In"))
-							if isWorking { Spacer(); ProgressView() }
+						HStack(spacing: AssignTheme.Space.s) {
+							if isWorking {
+								ProgressView().tint(.white)
+							}
+							Text(isWorking ? String.localized("Signing In…") : String.localized("Sign In"))
 						}
 					}
+					.buttonStyle(AssignPrimaryButtonStyle())
 					.disabled(isWorking || appleID.isEmpty || password.isEmpty)
-				} header: {
-					Text(String.localized("Apple ID"))
-				} footer: {
-					Text(String.localized("Use a free or paid Apple ID. Assign creates a development certificate, registers this device and makes a provisioning profile for each app you sign. Free accounts: apps last 7 days, 3 active apps, 10 App IDs a week. A secondary Apple ID is recommended."))
+					.listRowInsets(EdgeInsets())
+					.listRowBackground(Color.clear)
 				}
 			}
 
 			if let status = manager.status {
-				Section { HStack { ProgressView(); Text(status) } }
+				Section {
+					HStack(spacing: AssignTheme.Space.m) {
+						ProgressView()
+						Text(status).font(.subheadline)
+					}
+					.accessibilityElement(children: .combine)
+				}
+				.transition(.opacity)
 			}
+
 			if let errorText {
-				Section { Text(errorText).foregroundColor(.red).font(.footnote) }
+				Section {
+					AssignErrorCard(
+						title: String.localized("Sign-in didn't work"),
+						message: errorText,
+						suggestion: _suggestion(for: errorText)
+					)
+					.listRowInsets(EdgeInsets())
+					.listRowBackground(Color.clear)
+				}
+				.transition(.opacity)
 			}
 
 			Section {
 				if let resolved = DeviceUDID.resolve() {
-					LabeledContent(String.localized("UDID"), value: resolved.udid)
-						.font(.footnote)
-						.textSelection(.enabled)
-					LabeledContent(String.localized("Source"), value: resolved.source)
+					VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
+						HStack {
+							Text(String.localized("UDID")).font(.subheadline.weight(.semibold))
+							Spacer()
+							AssignBadge(text: resolved.source, systemImage: "checkmark.circle.fill", tone: .success)
+						}
+						Text(resolved.udid)
+							.font(.footnote.monospaced())
+							.foregroundStyle(.secondary)
+							.textSelection(.enabled)
+					}
+					.padding(.vertical, AssignTheme.Space.xxs)
+					.accessibilityElement(children: .combine)
 				} else {
-					Text(String.localized("UDID unknown"))
-						.foregroundColor(.secondary)
+					HStack {
+						Text(String.localized("UDID"))
+						Spacer()
+						AssignBadge(text: String.localized("Unknown"), tone: .warning)
+					}
 				}
 				// The UDID is read-only here. Manual entry is only offered when Assign doesn't know it at all
 				// (no installer file and no pairing file). Another device is chosen in "Sign for another device".
@@ -76,37 +148,54 @@ struct AppleIDView: View {
 					TextField(String.localized("Enter UDID manually"), text: $manualUDID)
 						.textInputAutocapitalization(.never)
 						.autocorrectionDisabled()
-						.font(.footnote)
+						.font(.footnote.monospaced())
 						.onSubmit { DeviceUDID.manual = manualUDID }
-					Button(String.localized("Save UDID")) { DeviceUDID.manual = manualUDID }
+					Button(String.localized("Save UDID")) {
+						AssignHaptics.success()
+						DeviceUDID.manual = manualUDID
+					}
 				}
 			} header: {
 				Text(String.localized("This Device"))
 			} footer: {
 				if DeviceUDID.resolve() != nil {
-					Text(String.localized("Assign uses this iPhone's UDID automatically when you sign in and register this device. To sign for a different iPhone, use Sign for another device."))
+					Text(String.localized("Used automatically. To sign for a different iPhone, use Sign for another device."))
 				} else {
 					Text(String.localized("The computer installer saves this iPhone's UDID in Assign. Without it, copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
 				}
 			}
 
 			Section {
-				TextField(AnisetteProvider.defaultServerURL, text: $anisetteURL)
-					.textInputAutocapitalization(.never)
-					.autocorrectionDisabled()
-					.keyboardType(.URL)
-					.onSubmit { saveAnisette() }
-				Button(String.localized("Save Server")) { saveAnisette() }
-				Button(String.localized("Use Default")) {
-					anisetteURL = AnisetteProvider.defaultServerURL
-					saveAnisette()
+				DisclosureGroup(isExpanded: $showAdvanced) {
+					TextField(AnisetteProvider.defaultServerURL, text: $anisetteURL)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
+						.keyboardType(.URL)
+						.font(.footnote)
+						.onSubmit { saveAnisette() }
+					Button(String.localized("Save Server")) { saveAnisette() }
+					Button(String.localized("Use Default")) {
+						anisetteURL = AnisetteProvider.defaultServerURL
+						saveAnisette()
+					}
+				} label: {
+					HStack {
+						Label(String.localized("Anisette server"), systemImage: "server.rack")
+						Spacer()
+						AssignInfoButton(
+							title: String.localized("Anisette server"),
+							message: String.localized("Apple requires machine identity (\"anisette\") headers when signing in. Assign gets them from this server (v3 protocol, falling back to v1). It never sees your password.")
+						)
+					}
 				}
 			} header: {
-				Text(String.localized("Anisette Server"))
-			} footer: {
-				Text(String.localized("Apple requires machine identity (\"anisette\") headers when signing in. Assign gets them from this server (v3 protocol, falling back to v1). It never sees your password."))
+				Text(String.localized("Advanced"))
 			}
 		}
+		.animation(AssignTheme.spring, value: errorText)
+		.animation(AssignTheme.spring, value: manager.status)
+		.scrollDismissesKeyboard(.interactively)
+		.assignTabBarClearance()
 		.navigationTitle(String.localized("Apple ID"))
 		.confirmationDialog(
 			String.localized("Try signing in again?"),
@@ -128,7 +217,32 @@ struct AppleIDView: View {
 		}
 	}
 
+	private func _attemptSignIn() {
+		guard !isWorking, !appleID.isEmpty, !password.isEmpty else { return }
+		AssignHaptics.tap()
+		if manager.needsRetryConfirmation { confirmRetry = true } else { signIn() }
+	}
+
+	/// A plain next step for common sign-in failures.
+	private func _suggestion(for error: String) -> String {
+		let e = error.lowercased()
+		if e.contains("-21669") || e.contains("code") || e.contains("2fa") || e.contains("verification") {
+			return String.localized("Request a fresh code and type it straight in. If it fails twice, stop and wait a while so Apple doesn't lock the account.")
+		}
+		if e.contains("-22406") || e.contains("password") || e.contains("incorrect") {
+			return String.localized("Check the Apple ID and password, then try once more. Repeated failures can lock the account.")
+		}
+		if e.contains("locked") || e.contains("disabled") {
+			return String.localized("Unlock the account at iforgot.apple.com before trying again.")
+		}
+		if e.contains("anisette") || e.contains("network") || e.contains("offline") || e.contains("timed out") {
+			return String.localized("Check your connection, or switch to the default Anisette server under Advanced.")
+		}
+		return String.localized("Wait a minute, check your details, then try once more.")
+	}
+
 	private func saveAnisette() {
+		AssignHaptics.success()
 		AnisetteProvider.serverURL = anisetteURL
 		Task { await AnisetteProvider.shared.reset() }
 	}
@@ -140,8 +254,10 @@ struct AppleIDView: View {
 			do {
 				try await manager.signIn(appleID: appleID.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
 				password = ""
+				AssignHaptics.success()
 			} catch {
 				errorText = error.localizedDescription
+				AssignHaptics.error()
 			}
 			isWorking = false
 		}
@@ -152,35 +268,63 @@ struct TwoFactorView: View {
 	let request: TwoFactorRequest
 	let onAnswer: (TwoFactorAction?) -> Void
 	@State private var code = ""
+	@FocusState private var focused: Bool
 
 	var body: some View {
 		NavigationView {
 			Form {
 				Section {
-					TextField(String.localized("6-digit code"), text: $code)
-						.keyboardType(.numberPad)
-						.textContentType(.oneTimeCode)
-					Button(String.localized("Verify")) { onAnswer(.submit(GSAClient.cleanCode(code))) }
+					VStack(spacing: AssignTheme.Space.m) {
+						AssignIconTile(systemImage: request.method == .device ? "lock.iphone" : "message.fill", size: 52, filled: false)
+						Text(request.method == .device
+							 ? String.localized("Enter the code shown on your other Apple devices.")
+							 : String.localized("Enter the code sent to your phone by SMS."))
+							.font(.subheadline)
+							.foregroundStyle(.secondary)
+							.multilineTextAlignment(.center)
+						TextField(String.localized("6-digit code"), text: $code)
+							.keyboardType(.numberPad)
+							.textContentType(.oneTimeCode)
+							.font(.system(.title, design: .rounded).weight(.semibold).monospacedDigit())
+							.multilineTextAlignment(.center)
+							.focused($focused)
+							.padding(.vertical, AssignTheme.Space.s)
+							.background(
+								RoundedRectangle(cornerRadius: AssignTheme.Radius.control, style: .continuous)
+									.fill(AssignTheme.surfaceRaised)
+							)
+							.accessibilityLabel(Text(String.localized("Verification code")))
+						Button {
+							AssignHaptics.tap()
+							onAnswer(.submit(GSAClient.cleanCode(code)))
+						} label: {
+							Text(String.localized("Verify"))
+						}
+						.buttonStyle(AssignPrimaryButtonStyle())
 						.disabled(GSAClient.cleanCode(code).count < 6)
-				} footer: {
-					Text(request.method == .device
-						 ? String.localized("Enter the code shown on your other Apple devices.")
-						 : String.localized("Enter the code sent to your phone by SMS."))
+					}
+					.padding(.vertical, AssignTheme.Space.s)
 				}
 				if !request.phoneNumbers.isEmpty {
 					Section(String.localized("Send code by SMS instead")) {
 						ForEach(request.phoneNumbers, id: \.id) { phone in
-							Button(phone.numberWithDialCode) { onAnswer(.sendSMS(phone.id)) }
+							Button {
+								onAnswer(.sendSMS(phone.id))
+							} label: {
+								Label(phone.numberWithDialCode, systemImage: "message")
+							}
 						}
 					}
 				}
 			}
-			.navigationTitle(String.localized("Two-Factor Authentication"))
+			.navigationTitle(String.localized("Verification"))
+			.navigationBarTitleDisplayMode(.inline)
 			.toolbar {
 				ToolbarItem(placement: .cancellationAction) {
 					Button(String.localized("Cancel")) { onAnswer(nil) }
 				}
 			}
+			.onAppear { focused = true }
 		}
 	}
 }

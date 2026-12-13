@@ -34,14 +34,30 @@ struct IdentityView: View {
 						NavigationLink {
 							CertificatesView()
 						} label: {
-							CertificatesCellView(cert: cert)
+							_activeCertificate(cert)
 						}
 					} else {
 						AssignEmptyState(
 							systemImage: "person.text.rectangle",
 							title: .localized("No certificate"),
-							message: .localized("Import a .p12 and .mobileprovision you own, or sign in with your Apple ID.")
-						)
+							message: .localized("Import a .p12 and .mobileprovision you own, or sign in with an Apple ID.")
+						) {
+							HStack(spacing: AssignTheme.Space.s) {
+								NavigationLink {
+									CertificatesView()
+								} label: {
+									Text(String.localized("Add Certificate"))
+								}
+								.buttonStyle(AssignPillButtonStyle())
+								NavigationLink {
+									AppleIDView()
+								} label: {
+									Text(String.localized("Use Apple ID"))
+								}
+								.buttonStyle(AssignPillButtonStyle(prominent: false))
+							}
+						}
+						.listRowBackground(Color.clear)
 					}
 				} header: {
 					Text(.localized("Active certificate"))
@@ -56,7 +72,12 @@ struct IdentityView: View {
 					NavigationLink {
 						AppleIDView()
 					} label: {
-						_row(.localized("Apple ID"), subtitle: _appleID.signedInAppleID ?? String.localized("Not signed in"), systemImage: "person.crop.circle.fill")
+						_row(
+							.localized("Apple ID"),
+							subtitle: _appleID.signedInAppleID ?? String.localized("Not signed in"),
+							systemImage: "person.crop.circle.fill",
+							badge: _appleID.signedInAppleID == nil ? nil : (String.localized("On"), AssignTone.success)
+						)
 					}
 					NavigationLink {
 						AssignAppsView()
@@ -64,27 +85,55 @@ struct IdentityView: View {
 						_row(.localized("Assign Apps"), subtitle: .localized("%lld apps running inside Assign", arguments: _hosted.apps.count), systemImage: "square.stack.3d.up.fill")
 					}
 				} header: {
-					Text(.localized("Manage"))
-				} footer: {
-					Text(.localized("Certificates sign apps for install. Apple ID creates a development certificate for this device. Assign Apps run inside Assign, so they don't count toward the free account's app limit."))
+					HStack {
+						Text(.localized("Manage"))
+						Spacer()
+						AssignInfoButton(
+							title: .localized("Identity"),
+							message: .localized("Certificates sign apps for install. Apple ID creates a development certificate for this device. Assign Apps run inside Assign, so they don't count toward the free account's app limit.")
+						)
+						.textCase(nil)
+					}
 				}
 			}
+			.assignTabBarClearance()
 			.navigationTitle(.localized("Identity"))
 		}
 	}
 
-	private func _row(_ title: String, subtitle: String, systemImage: String) -> some View {
-		HStack(spacing: 12) {
-			Image(systemName: systemImage)
-				.font(.system(size: 16, weight: .semibold))
-				.foregroundStyle(.white)
-				.frame(width: 32, height: 32)
-				.background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(AssignTheme.accentGradient))
-			VStack(alignment: .leading, spacing: 2) {
-				Text(title).font(.system(.body, design: .rounded).weight(.semibold))
-				Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+	private func _activeCertificate(_ cert: CertificatePair) -> some View {
+		let decoded = Storage.shared.getProvisionFileDecoded(for: cert)
+		let days = AssignExpiry.daysLeft(cert.expiration)
+		let revoked = cert.revoked
+		return HStack(spacing: AssignTheme.Space.m) {
+			AssignIconTile(systemImage: AssignExpiry.icon(days: days, revoked: revoked), tint: AssignExpiry.color(days: days, revoked: revoked), size: 44, filled: false)
+			VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
+				Text(cert.nickname ?? decoded?.Name ?? String.localized("Certificate"))
+					.font(AssignFont.rowTitle)
+					.lineLimit(1)
+				if let team = decoded?.TeamName {
+					Text(team).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+				}
+				AssignBadge(text: AssignExpiry.label(days: days, revoked: revoked), tone: AssignExpiry.tone(days: days, revoked: revoked))
 			}
 		}
-		.padding(.vertical, 2)
+		.padding(.vertical, AssignTheme.Space.xs)
+		.accessibilityElement(children: .combine)
+	}
+
+	private func _row(_ title: String, subtitle: String, systemImage: String, badge: (String, AssignTone)? = nil) -> some View {
+		HStack(spacing: AssignTheme.Space.m) {
+			AssignIconTile(systemImage: systemImage)
+			VStack(alignment: .leading, spacing: AssignTheme.Space.xxs) {
+				Text(title).font(AssignFont.rowTitle)
+				Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+			}
+			Spacer(minLength: 0)
+			if let badge {
+				AssignBadge(text: badge.0, tone: badge.1)
+			}
+		}
+		.padding(.vertical, AssignTheme.Space.xxs)
+		.accessibilityElement(children: .combine)
 	}
 }
