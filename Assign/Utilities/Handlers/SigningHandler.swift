@@ -11,7 +11,6 @@ import UIKit
 import OSLog
 
 final class SigningHandler: NSObject {
-	private var _separateStorage: [String: String] = [:]
 	private let _fileManager = FileManager.default
 	private let _uuid = UUID().uuidString
 	private var _movedAppPath: URL?
@@ -290,12 +289,6 @@ extension SigningHandler {
 	
 	// MARK: Separate copy
 	
-	/// Old group and container names (from the app's own entitlements) and the unique names that replace them.
-	private var _separateMap: [String: String] {
-		get { _separateStorage }
-		set { _separateStorage = newValue }
-	}
-	
 	private static let _groupKey = "com.apple.security.application-groups"
 	private static let _containerKeys = ["com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"]
 	
@@ -316,7 +309,6 @@ extension SigningHandler {
 				}
 			}
 		}
-		_separateMap = map
 		guard !map.isEmpty else { return }
 		
 		func rewrite(_ value: Any) -> Any {
