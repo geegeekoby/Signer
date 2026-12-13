@@ -33,6 +33,14 @@ const PAIRING_FILE_IN_APP: &str = "/Documents/pairingFile.plist";
 /// Small JSON file with this iPhone's UDID (and name/model/iOS version when readable), so Assign
 /// knows the device without anyone typing the UDID. Read by DeviceUDID in the app.
 const DEVICE_INFO_IN_APP: &str = "/Documents/device.json";
+/// RemotePairing record (Assign reads Documents/rpPairingFile.plist; HeartbeatManager.rpPairingFile()).
+/// iOS 26.4 and later refuse classic lockdown connections that arrive over a VPN (utun) from an
+/// address outside the Wi-Fi subnet, so Assign's loopback tunnel gets "Broken pipe" at StartSession.
+/// RemotePairing (remotepairingd + RSD tunnel) is still accepted over the loopback VPN.
+const RP_PAIRING_FILE_IN_APP: &str = "/Documents/rpPairingFile.plist";
+/// Must match the hostname Assign passes to tunnel_create_rppairing ("Assign"); the record's
+/// identifier is derived from it.
+const RP_HOSTNAME: &str = "Assign";
 const LABEL: &str = "AssignInstaller";
 
 type R<T> = Result<T, String>;
@@ -139,6 +147,18 @@ async fn run(args: Args) -> R<()> {
         Ok(()) => note("Allowed network connections for this pairing (needed for installs from Assign)."),
         Err(e) => note(&format!("Couldn't switch on network connections ({e}). Installs from Assign may fail; run the installer again.")),
     }
+    // iOS 26.4+ only accepts RemotePairing over Assign's loopback VPN. Pair promptlessly over the
+    // already-trusted USB link (com.apple.dt.remotepairingdeviced.lockdown) and hand Assign the record.
+    let rp_pairing = match make_remote_pairing(&provider).await {
+        Ok(b) => {
+            note("Made a RemotePairing record (needed on iOS 26.4 and later).");
+            Some(b)
+        }
+        Err(e) => {
+            note(&format!("Couldn't make a RemotePairing record ({e}). Fine on iOS 26.3 and older; on newer iOS installs from Assign will fail."));
+            None
+        }
+    };
 
     // 3. Get the IPA
     let ipa_path = fetch_ipa(args.ipa.as_deref()).await?;
@@ -188,9 +208,16 @@ async fn run(args: Args) -> R<()> {
         note("Skipped (--no-pairing-file).");
     } else {
         let installed_id = format!("{}.{}", args.bundle_id, team.team_id);
-        let info = device_info(&provider, &pairing, &device.udid).await;
-        match place_pairing_file(&provider, &installed_id, pairing, &device.udid, &info).await {
-            Ok(()) => note(&format!("Saved to {installed_id}{PAIRING_FILE_IN_APP} (with this iPhone's UDID)")),
+        let mut info = device_info(&provider, &pairing, &device.udid).await;
+        info.push(("pairing", if rp_pairing.is_some() { "remote".into() } else { "lockdown".into() }));
+        info.push(("installer", env!("CARGO_PKG_VERSION").into()));
+        match place_pairing_file(&provider, &installed_id, pairing, rp_pairing.as_deref(), &device.udid, &info).await {
+            Ok(()) => {
+                note(&format!("Saved to {installed_id}{PAIRING_FILE_IN_APP} (with this iPhone's UDID)"));
+                if rp_pairing.is_some() {
+                    note(&format!("Saved the RemotePairing record to {RP_PAIRING_FILE_IN_APP}"));
+                }
+            }
             Err(e) => note(&format!("Couldn't place it automatically ({e}). You can import it in Assign instead.")),
         }
     }
@@ -298,6 +325,19 @@ async fn enable_network_lockdown(
     Ok(())
 }
 
+/// Creates a RemotePairing (RPPairing) record over USB. No prompt: the USB link is already trusted.
+async fn make_remote_pairing(provider: &idevice::provider::UsbmuxdProvider) -> R<Vec<u8>> {
+    use idevice::remote_pairing::{RemotePairingLockdownService, RpPairingFile};
+    let service = RemotePairingLockdownService::connect(provider).await.map_err(|e| e.to_string())?;
+    let mut client = service.into_client(RP_HOSTNAME).map_err(|e| e.to_string())?;
+    let mut rp = RpPairingFile::generate(RP_HOSTNAME);
+    client
+        .connect(&mut rp, async || "000000".to_string())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(rp.to_bytes())
+}
+
 /// Details about the connected iPhone for Documents/device.json. Name, model and iOS version are
 /// best-effort; the UDID always comes from usbmux.
 async fn device_info(
@@ -346,6 +386,7 @@ async fn place_pairing_file(
     provider: &idevice::provider::UsbmuxdProvider,
     bundle_id: &str,
     mut pf: idevice::pairing_file::PairingFile,
+    rp: Option<&[u8]>,
     udid: &str,
     info: &[(&str, String)],
 ) -> R<()> {
@@ -356,6 +397,13 @@ async fn place_pairing_file(
     let mut afc = ha.vend_container(bundle_id).await.map_err(|e| e.to_string())?;
     let _ = afc.mk_dir("/Documents").await;
     write_afc_file(&mut afc, PAIRING_FILE_IN_APP, &bytes).await?;
+    match rp {
+        Some(rp) => write_afc_file(&mut afc, RP_PAIRING_FILE_IN_APP, rp).await?,
+        // Don't leave a stale RemotePairing record from an earlier run (Assign prefers it).
+        None => {
+            let _ = afc.remove(RP_PAIRING_FILE_IN_APP).await;
+        }
+    }
     let json = format!(
         "{{{}}}",
         info.iter().map(|(k, v)| format!("{}:{}", json_string(k), json_string(v))).collect::<Vec<_>>().join(",")

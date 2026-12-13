@@ -21,7 +21,7 @@ public enum ConnectionDiagnostics {
 	public static func advice(for message: String, code: Int32) -> String? {
 		let m = message.lowercased()
 		if m.contains("broken pipe") || m.contains("connection reset") || m.contains("unexpectedeof") || m.contains("unexpected eof") {
-			return "The iPhone closed the connection straight away. This usually means the pairing file doesn't allow network connections (Wi-Fi debugging is off for it). Run the latest Assign Installer on your computer again with the iPhone plugged in; it now switches that on and drops in a fresh pairing file."
+			return "The iPhone closed the connection straight away. iOS 26.4 and later refuse the classic (lockdown) pairing file over a VPN, so Assign needs a RemotePairing record instead. Run the latest Assign Installer (1.1 or later) on your computer with the iPhone plugged in and unlocked; it adds that record and Assign switches to it automatically."
 		}
 		if code == -9 || m.contains("invalidhostid") {
 			return "This iPhone no longer recognises the pairing file (InvalidHostID). Run the Assign Installer again to make a new one."
@@ -62,17 +62,56 @@ public enum ConnectionDiagnostics {
 		return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? String
 	}
 
+	static let lockdownKeys = ["HostID", "SystemBUID", "HostCertificate", "HostPrivateKey", "RootCertificate", "RootPrivateKey", "DeviceCertificate", "WiFiMACAddress", "UDID"]
+
+	/// What the next test needs to pinpoint a failure: iOS version, which pairing records Assign holds,
+	/// which keys the classic record has, and which connection method will be used.
+	static func context() -> ConnectionStepResult {
+		let fm = FileManager.default
+		let hb = HeartbeatManager.shared
+		var lines: [String] = []
+		let os = ProcessInfo.processInfo.operatingSystemVersion
+		lines.append("iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) (\(ProcessInfo.processInfo.operatingSystemVersionString))")
+		let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+		let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+		lines.append("Assign \(app) (\(build))")
+		let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
+		if let data = try? Data(contentsOf: docs.appendingPathComponent("device.json")),
+		   let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+			let installer = info["installer"] as? String ?? "1.0 or older"
+			let pairing = info["pairing"] as? String ?? "lockdown only"
+			lines.append("Installer \(installer), pairing made: \(pairing)")
+		}
+		let hasRp = fm.fileExists(atPath: HeartbeatManager.rpPairingFile())
+		let hasLd = fm.fileExists(atPath: HeartbeatManager.pairingFile())
+		lines.append("RemotePairing record: \(hasRp ? "yes" : "no") · Lockdown record: \(hasLd ? "yes" : "no")")
+		if hasLd, let data = fm.contents(atPath: HeartbeatManager.pairingFile()),
+		   let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+			let present = lockdownKeys.filter { dict[$0] != nil }
+			let missing = lockdownKeys.filter { dict[$0] == nil }
+			lines.append("Lockdown keys: \(present.joined(separator: ", "))" + (missing.isEmpty ? "" : " · missing: \(missing.joined(separator: ", "))"))
+		}
+		lines.append("Method: " + (hb.isRsd ? "RemotePairing (RSD tunnel)" : "Lockdown over VPN (\(hb.ipAddress):\(hb.port))"))
+		let modernIOS = os.majorVersion > 26 || (os.majorVersion == 26 && os.minorVersion >= 4)
+		if modernIOS && !hb.isRsd {
+			lines.append("Heads up: iOS 26.4+ blocks lockdown over a VPN. Run the latest Assign Installer to add a RemotePairing record.")
+		}
+		return .init(title: "This iPhone and pairing", ok: true, detail: lines.joined(separator: "\n"))
+	}
+
 	/// Runs every step in order and stops at the first failure. Blocking: call off the main thread.
 	public static func run() -> [ConnectionStepResult] {
 		let hb = HeartbeatManager.shared
 		var out: [ConnectionStepResult] = []
+		out.append(context())
 
 		if hb.isRsd {
 			do {
 				try hb.ensureRSDTunnelOrThrow()
-				out.append(.init(title: "RemotePairing tunnel", ok: true, detail: "Connected"))
+				out.append(.init(title: "RemotePairing tunnel", ok: true, detail: "Connected (TLS-PSK tunnel up, RSD handshake done)"))
 			} catch {
-				out.append(.init(title: "RemotePairing tunnel", ok: false, detail: String(describing: error)))
+				let ports = ([hb.port_rsd] + hb.extraRsdPorts).map(String.init).joined(separator: ", ")
+				out.append(.init(title: "RemotePairing tunnel", ok: false, detail: "Couldn't open the RemotePairing tunnel to \(hb.ipAddress) (ports tried: \(ports)). Check the WireGuard tunnel is on with Assign open. If it says the pairing isn't recognised, run the Assign Installer again.\n\nRaw: \(String(describing: error))"))
 				return out
 			}
 			guard let adapter = hb.adapter, let handshake = hb.handshake else { return out }
@@ -132,7 +171,9 @@ public enum ConnectionDiagnostics {
 		defer { if let lockdown { lockdownd_client_free(lockdown) } }
 		out.append(.init(title: "Connect to lockdown", ok: true, detail: "Connected"))
 
-		// 4. StartSession with the pairing record (TLS)
+		// 4. StartSession with the pairing record (TLS). On iOS 26.4+ lockdownd drops connections that
+		// come in over a utun (VPN) interface from outside the Wi-Fi subnet, which shows up here as
+		// "Broken pipe" right after a successful TCP connect.
 		if let err = lockdownd_start_session(lockdown, pfForSession) {
 			out.append(fail("Start secure session (pairing record)", err)); return out
 		}
