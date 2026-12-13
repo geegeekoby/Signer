@@ -11,6 +11,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import CoreData
+import IDeviceSwift
 
 enum AssignDrop {
 	static let ipaTypes: [UTType] = [.ipa, .tipa]

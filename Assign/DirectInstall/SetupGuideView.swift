@@ -8,6 +8,7 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+import IDeviceSwift
 
 enum SetupStep: Int, CaseIterable, Identifiable {
 	case appleID, developerMode, pair, vpn
