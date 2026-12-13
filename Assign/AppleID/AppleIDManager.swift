@@ -48,8 +48,60 @@ final class AppleIDManager: ObservableObject {
 		}
 	}
 
+	// MARK: Retry protection
+	/// Times of recent failed password sign-ins / 2FA failures. Never auto-retried; manual retries are slowed down.
+	private var recentFailures: [Date] = []
+	private var blockedUntil = Date.distantPast
+	private var isSigningIn = false
+
+	private func recentFailureCount() -> Int {
+		recentFailures.removeAll { Date().timeIntervalSince($0) > 30 * 60 }
+		return recentFailures.count
+	}
+
+	/// Seconds the user must still wait before another sign-in attempt is allowed.
+	var retryWaitSeconds: Int {
+		max(0, Int(blockedUntil.timeIntervalSinceNow.rounded(.up)))
+	}
+
+	/// After repeated failures, the UI asks the user to confirm before trying again.
+	var needsRetryConfirmation: Bool { recentFailureCount() >= 2 }
+
+	private func recordFailure() {
+		recentFailures.append(Date())
+		// 15 s, 30 s, 60 s … up to 15 minutes.
+		let delay = min(15.0 * pow(2.0, Double(recentFailureCount() - 1)), 15 * 60)
+		blockedUntil = Date().addingTimeInterval(delay)
+	}
+
+	private func isAuthFailure(_ error: Error) -> Bool {
+		guard let e = error as? AppleIDError else { return false }
+		switch e {
+		case .auth, .badCode, .unsupportedStep: return true
+		case .http(let c, _): return c == 401 || c == 403 || c == 429
+		default: return false
+		}
+	}
+
 	// MARK: Sign in / out
+	/// Interactive sign-in from the UI. Applies the retry cooldown; failures are never retried automatically.
 	func signIn(appleID: String, password: String) async throws {
+		let wait = retryWaitSeconds
+		if wait > 0 { throw AppleIDError.retryLater(wait) }
+		guard !isSigningIn else { throw AppleIDError.cancelled }
+		isSigningIn = true
+		defer { isSigningIn = false }
+		do {
+			try await performSignIn(appleID: appleID, password: password)
+			recentFailures.removeAll()
+			blockedUntil = .distantPast
+		} catch {
+			if isAuthFailure(error) { recordFailure() }
+			throw error
+		}
+	}
+
+	private func performSignIn(appleID: String, password: String) async throws {
 		status = .localized("Signing in…")
 		defer { status = nil }
 		let gsa = GSAClient()
@@ -74,7 +126,8 @@ final class AppleIDManager: ObservableObject {
 	}
 
 	func signOut() {
-		AppleIDKeychain.removeAll()
+		// Keep the anisette machine identity so the next sign-in looks like the same device to Apple.
+		for account in ["credentials", "session"] { AppleIDKeychain.remove(account) }
 		signedInAppleID = nil
 		teamName = nil
 		Task { await AnisetteProvider.shared.reset() }
@@ -97,15 +150,38 @@ final class AppleIDManager: ObservableObject {
 	}
 
 	// MARK: Session helpers
-	/// Returns a working developer client, signing in again with the Keychain credentials if the token expired.
+	/// True only when Apple says the stored token/session is no longer valid (not for network or other errors).
+	private static func isTokenExpired(_ error: Error) -> Bool {
+		guard let e = error as? AppleIDError else { return false }
+		switch e {
+		case .http(let c, _): return c == 401 || c == 403
+		case .developer(let c, let m):
+			let l = m.lowercased()
+			return c == 1100 || l.contains("session") || l.contains("expired") || l.contains("authenticat")
+		default: return false
+		}
+	}
+
+	/// Returns a developer client that reuses the stored session tokens. Only when Apple reports the token
+	/// as expired does Assign sign in once more with the saved password; any failure there is reported, never retried.
 	private func developerClient() async throws -> (DeveloperServicesClient, StoredSession) {
 		guard var stored = AppleIDKeychain.getCodable(StoredSession.self, "session") else { throw AppleIDError.notSignedIn }
 		var dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)
 		do {
 			_ = try await dev.listTeams()
 		} catch {
-			guard let creds = AppleIDKeychain.getCodable(Credentials.self, "credentials") else { throw AppleIDError.notSignedIn }
-			try await signIn(appleID: creds.appleID, password: creds.password)
+			guard Self.isTokenExpired(error) else { throw error }
+			guard let creds = AppleIDKeychain.getCodable(Credentials.self, "credentials") else { throw AppleIDError.sessionExpired }
+			guard !isSigningIn else { throw AppleIDError.cancelled }
+			isSigningIn = true
+			defer { isSigningIn = false }
+			do {
+				try await performSignIn(appleID: creds.appleID, password: creds.password)
+			} catch {
+				// A saved password that Apple now rejects must not be sent again on every refresh.
+				if isAuthFailure(error) { AppleIDKeychain.remove("credentials") }
+				throw error
+			}
 			guard let fresh = AppleIDKeychain.getCodable(StoredSession.self, "session") else { throw AppleIDError.notSignedIn }
 			stored = fresh
 			dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)

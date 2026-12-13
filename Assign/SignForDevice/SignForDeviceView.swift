@@ -49,6 +49,8 @@ struct SignForDeviceView: View {
 	@State private var _errorText: String?
 	@State private var _exported: URL?
 	@State private var _knownImportedCount = 0
+	/// This iPhone's own UDID, as resolved on this screen (installer, pairing or manual).
+	@State private var _thisDeviceUDID: String? = DeviceUDID.resolve()?.udid
 
 	init(app: AppInfoPresentable? = nil) {
 		_selected = app.map { AnyApp(base: $0) }
@@ -59,10 +61,22 @@ struct SignForDeviceView: View {
 		return _chosenUDID
 	}
 
+	private var _thisDeviceName: String {
+		DeviceUDID.installerDeviceName ?? "iPhone"
+	}
+
+	/// Team devices other than this iPhone (this one gets its own "This device" row).
+	private var _otherDevices: [DevDevice] {
+		_devices.filter { $0.udid.uppercased() != _thisDeviceUDID?.uppercased() }
+	}
+
 	private var _targetName: String {
 		if _enterManually {
 			let n = _name.trimmingCharacters(in: .whitespacesAndNewlines)
 			return n.isEmpty ? "iPhone" : n
+		}
+		if let mine = _thisDeviceUDID, _chosenUDID?.uppercased() == mine.uppercased() {
+			return _devices.first(where: { $0.udid.uppercased() == mine.uppercased() })?.name ?? _thisDeviceName
 		}
 		return _devices.first(where: { $0.udid == _chosenUDID })?.name ?? "iPhone"
 	}
@@ -158,6 +172,9 @@ struct SignForDeviceView: View {
 		}
 		.task {
 			_knownImportedCount = _imported.count
+			_thisDeviceUDID = DeviceUDID.resolve()?.udid
+			// Default to this iPhone; the user can pick another registered device or enter another UDID.
+			if _chosenUDID == nil, !_enterManually, let mine = _thisDeviceUDID { _chosenUDID = mine }
 			await _loadDevices()
 		}
 	}
@@ -200,7 +217,24 @@ struct SignForDeviceView: View {
 				if _loadingDevices {
 					HStack { ProgressView(); Text(String.localized("Fetching devices on your team…")).font(.footnote) }
 				}
-				ForEach(_devices) { device in
+				if let mine = _thisDeviceUDID {
+					Button {
+						_enterManually = false
+						_chosenUDID = mine
+					} label: {
+						HStack {
+							VStack(alignment: .leading, spacing: 2) {
+								Text(String.localized("This device (%@)", arguments: _devices.first(where: { $0.udid.uppercased() == mine.uppercased() })?.name ?? _thisDeviceName)).foregroundStyle(.primary)
+								Text(mine).font(.caption2.monospaced()).foregroundStyle(.secondary)
+							}
+							Spacer()
+							if !_enterManually && _chosenUDID?.uppercased() == mine.uppercased() {
+								Image(systemName: "checkmark.circle.fill").foregroundStyle(AssignTheme.accent)
+							}
+						}
+					}
+				}
+				ForEach(_otherDevices) { device in
 					Button {
 						_enterManually = false
 						_chosenUDID = device.udid
@@ -236,7 +270,7 @@ struct SignForDeviceView: View {
 				}
 			}
 		} header: {
-			Text(String.localized("2. The other iPhone"))
+			Text(String.localized("2. The iPhone"))
 		} footer: {
 			Text(String.localized("Find a UDID in Finder, 3uTools or udid.tech. Assign adds it to your Apple ID team so the profile covers that iPhone."))
 		}
@@ -251,7 +285,7 @@ struct SignForDeviceView: View {
 		defer { _loadingDevices = false; _appleID.unattended = false }
 		do {
 			_devices = try await _appleID.registeredDevices()
-			if _devices.isEmpty { _deviceError = String.localized("No devices are registered on your team yet. Add one by UDID.") }
+			if _devices.isEmpty && _thisDeviceUDID == nil { _deviceError = String.localized("No devices are registered on your team yet. Add one by UDID.") }
 		} catch {
 			_deviceError = String.localized("Couldn't fetch your team's devices. You can still add one by UDID. (%@)", arguments: error.localizedDescription)
 		}

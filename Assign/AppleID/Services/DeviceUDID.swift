@@ -4,7 +4,9 @@
 //
 //  Part of Assign (GPL-3.0-or-later).
 //  Works out this device's UDID for device registration.
-//  Order: manual entry > pairing file (already used for IDevice installs) > MobileGestalt (jailbroken/entitled builds only).
+//  Order: device.json written by the computer installer > pairing file (already used for IDevice installs;
+//  the installer stamps its UDID key) > UDID learned from on-device pairing > manual entry (only when the
+//  installer didn't provide one) > MobileGestalt (jailbroken/entitled builds only).
 //
 
 import Foundation
@@ -20,6 +22,43 @@ enum DeviceUDID {
 		}
 		set { UserDefaults.standard.set(newValue, forKey: manualKey) }
 	}
+
+	/// UDID the computer installer saved in Documents/device.json.
+	static func fromInstallerFile() -> String? {
+		let url = URL.documentsDirectory.appendingPathComponent("device.json")
+		guard
+			let data = try? Data(contentsOf: url),
+			let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+			let u = dict["udid"] as? String
+		else { return nil }
+		let t = u.trimmingCharacters(in: .whitespacesAndNewlines)
+		return isPlausible(t) ? t.uppercased() : nil
+	}
+
+	/// Device name the installer saved, if any.
+	static var installerDeviceName: String? {
+		let url = URL.documentsDirectory.appendingPathComponent("device.json")
+		guard
+			let data = try? Data(contentsOf: url),
+			let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+			let n = (dict["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+			!n.isEmpty
+		else { return nil }
+		return n
+	}
+
+	/// The UDID the computer installer left on this iPhone (device.json, or the UDID key in the pairing file).
+	static func fromInstaller() -> (udid: String, source: String)? {
+		if let d = fromInstallerFile() { return (d, "Saved by the installer") }
+		if let p = fromPairingFile() {
+			let t = p.trimmingCharacters(in: .whitespacesAndNewlines)
+			if isPlausible(t) { return (t.uppercased(), "Pairing file") }
+		}
+		return nil
+	}
+
+	/// True when the installer provided this device's UDID, so sign-in and registration never ask for it.
+	static var hasInstallerUDID: Bool { fromInstaller() != nil }
 
 	static func fromPairingFile() -> String? {
 		let url = URL.documentsDirectory.appendingPathComponent("pairingFile.plist")
@@ -40,9 +79,9 @@ enum DeviceUDID {
 	}
 
 	static func resolve() -> (udid: String, source: String)? {
-		if let m = manual { return (m, "Entered manually") }
+		if let i = fromInstaller() { return i }
 		if let s = UserDefaults.standard.string(forKey: "Assign.direct.pairedUDID"), !s.isEmpty { return (s, "Paired on this iPhone") }
-		if let p = fromPairingFile() { return (p, "Pairing file") }
+		if let m = manual { return (m, "Entered manually") }
 		if let g = fromMobileGestalt() { return (g, "MobileGestalt") }
 		return nil
 	}

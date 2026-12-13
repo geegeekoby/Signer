@@ -25,6 +25,8 @@ enum AppleIDError: Error, LocalizedError {
 	case noTeam
 	case developer(Int, String)
 	case twoFactorRequired
+	case sessionExpired
+	case retryLater(Int)
 
 	var errorDescription: String? {
 		switch self {
@@ -39,6 +41,8 @@ enum AppleIDError: Error, LocalizedError {
 		case .noTeam: return "This Apple ID has no developer team."
 		case .developer(let c, let m): return "Apple developer services error (\(c)): \(m)"
 		case .twoFactorRequired: return "Apple needs a verification code. Open Assign and sign in to your Apple ID again."
+		case .sessionExpired: return "Your Apple ID session has expired. Open Settings › Apple ID and sign in again."
+		case .retryLater(let s): return "Sign-in failed a moment ago. To protect your Apple ID from being locked, wait \(s) second\(s == 1 ? "" : "s") before trying again."
 		}
 	}
 }
@@ -86,6 +90,11 @@ final class GSAClient {
 	}
 
 	private var spd: [String: Any] = [:]
+	/// 2FA headers exactly as sent when the current code was requested, reused to submit that code.
+	private var deviceCodeHeaders: [String: String]?
+	private var smsCodeHeaders: [String: String]?
+	private var deviceCodeRequested = false
+	private var smsCodeRequested = false
 
 	// MARK: Public
 	func login(
@@ -101,6 +110,7 @@ final class GSAClient {
 		}
 
 		var rounds = 0
+		var verifiedCode = false
 		while rounds < 12 {
 			rounds += 1
 			switch state {
@@ -112,22 +122,40 @@ final class GSAClient {
 			case .needsLogin:
 				state = try await loginEmailPass(username: username, password: password)
 			case .needsDevice2FA:
+				// Never push another code to the user's devices on our own.
+				guard !deviceCodeRequested else { throw AppleIDError.unsupportedStep("repeated two-factor request") }
+				deviceCodeRequested = true
 				try await sendDevice2FA()
 				await loadPhones()
 				state = .needs2FAVerification
 			case .needs2FAVerification:
 				await loadPhones()
 				switch try await twoFactor(TwoFactorRequest(method: .device, phoneNumbers: phones)) {
-				case .submit(let code): state = try await verifyDevice2FA(code)
+				case .submit(let code):
+					state = try await verifyDevice2FA(code)
+					verifiedCode = true
 				case .sendSMS(let id): state = try await sendSMS2FA(phoneID: id)
 				}
 			case .needsSMS2FA:
+				guard !smsCodeRequested else { throw AppleIDError.unsupportedStep("repeated SMS request") }
+				smsCodeRequested = true
 				await loadPhones()
 				state = try await sendSMS2FA(phoneID: phones.first?.id ?? 1)
 			case .needsSMS2FAVerification(let id):
 				switch try await twoFactor(TwoFactorRequest(method: .sms, phoneNumbers: phones)) {
-				case .submit(let code): state = try await verifySMS2FA(code, phoneID: id)
+				case .submit(let code):
+					state = try await verifySMS2FA(code, phoneID: id)
+					verifiedCode = true
 				case .sendSMS(let other): state = try await sendSMS2FA(phoneID: other)
+				}
+			}
+			// After a correct code, the password step runs once more. If Apple asks for 2FA again,
+			// stop instead of asking for (or sending) more codes.
+			if verifiedCode {
+				switch state {
+				case .needsDevice2FA, .needs2FAVerification, .needsSMS2FA, .needsSMS2FAVerification:
+					throw AppleIDError.unsupportedStep("two-factor again after a correct code")
+				default: break
 				}
 			}
 		}
@@ -268,8 +296,15 @@ final class GSAClient {
 	}
 
 	private func sendDevice2FA() async throws {
-		let (_, code) = try await request("https://gsa.apple.com/auth/verify/trusteddevice", method: "GET", headers: try await twoFactorHeaders(json: false))
+		let h = try await twoFactorHeaders(json: false)
+		deviceCodeHeaders = h
+		let (_, code) = try await request("https://gsa.apple.com/auth/verify/trusteddevice", method: "GET", headers: h)
 		guard (200..<300).contains(code) else { throw AppleIDError.http(code, "Couldn't send the code to your devices") }
+	}
+
+	/// Keeps only the digits of a typed or pasted code (drops spaces, dashes and invisible characters).
+	static func cleanCode(_ code: String) -> String {
+		String(code.filter { $0.isASCII && $0.isNumber })
 	}
 
 	private func authExtras() async throws -> [TrustedPhoneNumber] {
@@ -280,8 +315,11 @@ final class GSAClient {
 		return (try JSONDecoder().decode(Extras.self, from: data)).trustedPhoneNumbers ?? []
 	}
 
-	private func verifyDevice2FA(_ code: String) async throws -> State {
-		var h = try await twoFactorHeaders(json: false)
+	private func verifyDevice2FA(_ rawCode: String) async throws -> State {
+		let code = GSAClient.cleanCode(rawCode)
+		// Same identity token and anisette session as the request that asked for this code.
+		var h: [String: String]
+		if let saved = deviceCodeHeaders { h = saved } else { h = try await twoFactorHeaders(json: false) }
 		h["security-code"] = code
 		let (data, _) = try await request("https://gsa.apple.com/grandslam/GsService2/validate", method: "GET", headers: h)
 		guard let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
@@ -292,17 +330,22 @@ final class GSAClient {
 	}
 
 	private func sendSMS2FA(phoneID: Int) async throws -> State {
+		let h = try await twoFactorHeaders(json: true)
+		smsCodeHeaders = h
 		let body = try JSONSerialization.data(withJSONObject: ["phoneNumber": ["id": phoneID], "mode": "sms"])
-		let (_, code) = try await request("https://gsa.apple.com/auth/verify/phone", method: "PUT", headers: try await twoFactorHeaders(json: true), body: body)
+		let (_, code) = try await request("https://gsa.apple.com/auth/verify/phone", method: "PUT", headers: h, body: body)
 		guard (200..<300).contains(code) else { throw AppleIDError.http(code, "Couldn't send the SMS code") }
 		return .needsSMS2FAVerification(phoneID: phoneID)
 	}
 
-	private func verifySMS2FA(_ code: String, phoneID: Int) async throws -> State {
+	private func verifySMS2FA(_ rawCode: String, phoneID: Int) async throws -> State {
+		let code = GSAClient.cleanCode(rawCode)
+		let h: [String: String]
+		if let saved = smsCodeHeaders { h = saved } else { h = try await twoFactorHeaders(json: true) }
 		let body = try JSONSerialization.data(withJSONObject: [
 			"phoneNumber": ["id": phoneID], "mode": "sms", "securityCode": ["code": code]
 		])
-		let (_, status) = try await request("https://gsa.apple.com/auth/verify/phone/securitycode", method: "POST", headers: try await twoFactorHeaders(json: true), body: body)
+		let (_, status) = try await request("https://gsa.apple.com/auth/verify/phone/securitycode", method: "POST", headers: h, body: body)
 		guard (200..<300).contains(status) else { throw AppleIDError.badCode }
 		return .needsLogin
 	}

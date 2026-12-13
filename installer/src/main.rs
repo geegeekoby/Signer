@@ -30,6 +30,9 @@ const DEFAULT_IPA_URL: &str = "https://github.com/geegeekoby/Signer/releases/dow
 const ASSIGN_BUNDLE_ID: &str = "com.geegeekoby.assign";
 /// Same name and place the Assign app reads (HeartbeatManager.pairingFile(): Documents/pairingFile.plist).
 const PAIRING_FILE_IN_APP: &str = "/Documents/pairingFile.plist";
+/// Small JSON file with this iPhone's UDID (and name/model/iOS version when readable), so Assign
+/// knows the device without anyone typing the UDID. Read by DeviceUDID in the app.
+const DEVICE_INFO_IN_APP: &str = "/Documents/device.json";
 const LABEL: &str = "AssignInstaller";
 
 type R<T> = Result<T, String>;
@@ -185,8 +188,9 @@ async fn run(args: Args) -> R<()> {
         note("Skipped (--no-pairing-file).");
     } else {
         let installed_id = format!("{}.{}", args.bundle_id, team.team_id);
-        match place_pairing_file(&provider, &installed_id, pairing).await {
-            Ok(()) => note(&format!("Saved to {installed_id}{PAIRING_FILE_IN_APP}")),
+        let info = device_info(&provider, &pairing, &device.udid).await;
+        match place_pairing_file(&provider, &installed_id, pairing, &device.udid, &info).await {
+            Ok(()) => note(&format!("Saved to {installed_id}{PAIRING_FILE_IN_APP} (with this iPhone's UDID)")),
             Err(e) => note(&format!("Couldn't place it automatically ({e}). You can import it in Assign instead.")),
         }
     }
@@ -294,24 +298,69 @@ async fn enable_network_lockdown(
     Ok(())
 }
 
+/// Details about the connected iPhone for Documents/device.json. Name, model and iOS version are
+/// best-effort; the UDID always comes from usbmux.
+async fn device_info(
+    provider: &idevice::provider::UsbmuxdProvider,
+    pf: &idevice::pairing_file::PairingFile,
+    udid: &str,
+) -> Vec<(&'static str, String)> {
+    let mut out = vec![("udid", udid.to_string())];
+    if let Ok(mut lc) = LockdownClient::connect(provider).await {
+        if lc.start_session(pf).await.is_ok() {
+            for (key, field) in [("DeviceName", "name"), ("ProductType", "productType"), ("ProductVersion", "iosVersion")] {
+                if let Ok(plist::Value::String(v)) = lc.get_value(Some(key), None).await {
+                    out.push((field, v));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn json_string(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+async fn write_afc_file(afc: &mut idevice::afc::AfcClient, path: &str, bytes: &[u8]) -> R<()> {
+    let mut f = afc
+        .open(path, idevice::afc::opcode::AfcFopenMode::WrOnly)
+        .await
+        .map_err(|e| e.to_string())?;
+    f.write_entire(bytes).await.map_err(|e| e.to_string())?;
+    f.close().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 async fn place_pairing_file(
     provider: &idevice::provider::UsbmuxdProvider,
     bundle_id: &str,
     mut pf: idevice::pairing_file::PairingFile,
+    udid: &str,
+    info: &[(&str, String)],
 ) -> R<()> {
-    if pf.udid.is_none() {
-        pf.udid = provider.udid.clone().into();
-    }
+    // Always stamp the UDID usbmux reported, so the pairing record in the app carries it.
+    pf.udid = Some(udid.to_string());
     let bytes = pf.serialize().map_err(|e| e.to_string())?;
     let ha = HouseArrestClient::connect(provider).await.map_err(|e| e.to_string())?;
     let mut afc = ha.vend_container(bundle_id).await.map_err(|e| e.to_string())?;
     let _ = afc.mk_dir("/Documents").await;
-    let mut f = afc
-        .open(PAIRING_FILE_IN_APP, idevice::afc::opcode::AfcFopenMode::WrOnly)
-        .await
-        .map_err(|e| e.to_string())?;
-    f.write_entire(&bytes).await.map_err(|e| e.to_string())?;
-    f.close().await.map_err(|e| e.to_string())?;
+    write_afc_file(&mut afc, PAIRING_FILE_IN_APP, &bytes).await?;
+    let json = format!(
+        "{{{}}}",
+        info.iter().map(|(k, v)| format!("{}:{}", json_string(k), json_string(v))).collect::<Vec<_>>().join(",")
+    );
+    write_afc_file(&mut afc, DEVICE_INFO_IN_APP, json.as_bytes()).await?;
     Ok(())
 }
 
