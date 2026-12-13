@@ -326,7 +326,7 @@ extension SigningHandler {
 			return value
 		}
 		
-		if let rewritten = rewrite(infoDictionary as [AnyHashable: Any]) as? [AnyHashable: Any] {
+		if let rewritten = rewrite(infoDictionary as NSDictionary as [AnyHashable: Any]) as? [AnyHashable: Any] {
 			infoDictionary.setDictionary(rewritten)
 		}
 		for bundleURL in _enumerateFiles(at: app, where: { $0.hasSuffix(".appex") }) {
