@@ -22,6 +22,7 @@ struct AppleIDSignSheet: View {
 	let app: AppInfoPresentable
 	@State private var working = false
 	@State private var errorText: String?
+	@State private var directJob: DirectInstallJob?
 
 	var body: some View {
 		NavigationView {
@@ -45,10 +46,7 @@ struct AppleIDSignSheet: View {
 						}
 						.disabled(working)
 						Button {
-							dismiss()
-							DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-								DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
-							}
+							directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
 						} label: {
 							Label(String.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward")
 						}
@@ -63,6 +61,9 @@ struct AppleIDSignSheet: View {
 				if let errorText {
 					Section { Text(errorText).foregroundColor(.red).font(.footnote) }
 				}
+			}
+			.sheet(item: $directJob, onDismiss: { dismiss() }) { job in
+				DirectInstallSheet(job: job)
 			}
 			.navigationTitle(String.localized("Apple ID Signing"))
 			.toolbar {

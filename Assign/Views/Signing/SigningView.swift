@@ -30,6 +30,10 @@ struct SigningView: View {
 	@State private var _isSignForDevicePresenting = false
 	@State private var _isAddingCertificate = false
 	@State private var _isAppleIDPresenting = false
+	/// The install progress sheet is presented from this screen itself. It used to be
+	/// handed to a presenter that only the Library tab observes, so from anywhere else
+	/// (or while this cover was still animating away) the sheet never appeared.
+	@State private var _directJob: DirectInstallJob?
 
 	private enum _Method: Hashable { case appleID, certificate }
 	private enum _Target: Hashable { case thisDevice, anotherDevice }
@@ -143,6 +147,9 @@ struct SigningView: View {
 			}
 			.sheet(isPresented: $_isSignForDevicePresenting, onDismiss: { dismiss() }) {
 				SignForDeviceSheet(app: app)
+			}
+			.sheet(item: $_directJob, onDismiss: { dismiss() }) { job in
+				DirectInstallSheet(job: job)
 			}
 			.sheet(isPresented: $_isAddingCertificate) {
 				CertificatesAddView()
@@ -396,10 +403,8 @@ extension SigningView {
 		switch (_method, _target) {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {
-				dismiss()
-				DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-					DirectInstallPresenter.shared.job = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
-				}
+				AssignHaptics.tap()
+				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
 			} else {
 				_isSigning = true
 				_appleID.signAndInstall(app) { error in

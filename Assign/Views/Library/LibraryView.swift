@@ -255,9 +255,6 @@ struct LibraryView: View {
 			.sheet(item: $_actionPresenter.runApp) { app in
 				RunInAssignSheet(app: app.base)
 			}
-			.sheet(item: $_directPresenter.job) { job in
-				DirectInstallSheet(job: job)
-			}
 			.onReceive(NotificationCenter.default.publisher(for: Notification.Name("Assign.installApp"))) { note in
 				if let latest = _signedApps.first {
 					if (note.object as? String) == "direct" {
