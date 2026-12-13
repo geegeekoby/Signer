@@ -28,6 +28,8 @@ struct DirectRefreshRecord: Codable, Identifiable, Equatable {
 	var sourceUUID: String?
 	var installedAt: Date
 	var isAssign: Bool = false
+	/// Name, bundle ID and Separate copy settings, so a refresh signs the copy the same way.
+	var copyOptions: Options?
 
 	var expiresAt: Date { installedAt.addingTimeInterval(7 * 24 * 3600) }
 }
@@ -227,15 +229,15 @@ final class DirectInstallManager: ObservableObject {
 
 	// MARK: Sign with Apple ID + install
 	/// Signs a Library app with the signed-in Apple ID and installs it on this iPhone.
-	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel) async throws {
+	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, edits: Options? = nil, viewModel: InstallerStatusViewModel) async throws {
 		guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
 		let appleID = AppleIDManager.shared
 		let identity = try await appleID.prepareIdentity(
-			originalBundleID: original,
-			appName: app.name ?? "App",
+			originalBundleID: edits?.appIdentifier ?? original,
+			appName: edits?.appName ?? app.name ?? "App",
 			exactIdentifier: isAssign
 		)
-		var options = OptionsManager.shared.options
+		var options = edits ?? OptionsManager.shared.options
 		options.appIdentifier = identity.bundleIdentifier
 		options.signingOption = .default
 		options.post_installAppAfterSigned = false
@@ -259,7 +261,8 @@ final class DirectInstallManager: ObservableObject {
 			name: app.name ?? identity.bundleIdentifier,
 			sourceUUID: app.isSigned ? nil : app.uuid,
 			installedAt: Date(),
-			isAssign: isAssign
+			isAssign: isAssign,
+			copyOptions: edits
 		)
 		// Assign can be closed by iOS part-way through replacing itself, so record it first and undo on failure.
 		remember(fresh)
@@ -280,7 +283,7 @@ final class DirectInstallManager: ObservableObject {
 		guard let source = _imported(uuid: record.sourceUUID, identifier: record.originalIdentifier) else {
 			throw DirectInstallError.message(.localized("The original IPA for %@ isn't in your Library any more. Import it again, then use Sign & install on this iPhone.", arguments: record.name))
 		}
-		try await signWithAppleIDAndInstall(source, viewModel: viewModel)
+		try await signWithAppleIDAndInstall(source, edits: record.copyOptions, viewModel: viewModel)
 	}
 
 	/// Packs the running copy of Assign into an IPA, re-signs it with a fresh 7-day profile and reinstalls it.

@@ -248,7 +248,16 @@ extension SigningView {
 					initialValue: _temporaryOptions.appVersion ?? (app.version ?? ""),
 					bindingValue: $_temporaryOptions.appVersion
 				)
+
+			Toggle(isOn: _separateCopy) {
+				VStack(alignment: .leading, spacing: 2) {
+					Text(String.localized("Separate copy"))
+					Text(String.localized("Installs next to the original with its own bundle ID, app groups, keychain and iCloud containers, and no shared links. Push notifications may not work in copies."))
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
 			}
+			.tint(AssignTheme.accent)			}
 		}
 	}
 	
@@ -398,16 +407,39 @@ extension SigningView {
 
 // MARK: - Extension: View (import)
 extension SigningView {
+	/// A unique bundle ID, and a name ending in " 2", for a copy that can sit beside the original.
+	private var _separateCopy: Binding<Bool> {
+		Binding(
+			get: { _temporaryOptions.separateCopy },
+			set: { on in
+				AssignHaptics.selection()
+				_temporaryOptions.separateCopy = on
+				if on {
+					let suffix = String((0..<4).map { _ in "abcdefghjkmnpqrstuvwxyz23456789".randomElement()! })
+					_temporaryOptions.appIdentifier = (app.identifier ?? "app") + ".copy" + suffix
+					if _temporaryOptions.appName == nil { _temporaryOptions.appName = (app.name ?? "App") + " 2" }
+				} else {
+					_temporaryOptions.appIdentifier = nil
+					_temporaryOptions.appName = nil
+				}
+			}
+		)
+	}
+
+	private var _hasEdits: Bool {
+		_temporaryOptions.separateCopy || _temporaryOptions.appName != nil || _temporaryOptions.appIdentifier != nil || _temporaryOptions.appVersion != nil
+	}
+
 	private func _primaryAction() {
 		_errorText = nil
 		switch (_method, _target) {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {
 				AssignHaptics.tap()
-				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+				_directJob = DirectInstallJob(kind: .appleID, app: app, title: _temporaryOptions.appName ?? app.name ?? "App", edits: _hasEdits ? _temporaryOptions : nil)
 			} else {
 				_isSigning = true
-				_appleID.signAndInstall(app) { error in
+				_appleID.signAndInstall(app, edits: _hasEdits ? _temporaryOptions : nil, icon: appIcon) { error in
 					_isSigning = false
 					if let error {
 						_errorText = error.localizedDescription
