@@ -51,30 +51,28 @@ struct SigningView: View {
 				_cert()
 				_customizationProperties(for: app)
 				
-				// horrible
-				Rectangle()
-					.foregroundStyle(.clear)
-					.frame(height: 30)
-					.listRowBackground(EmptyView())
 			}
-			.overlay {
-				VStack(spacing: 0) {
-					Spacer()
-					NBVariableBlurView()
-						.frame(height: UIDevice.current.userInterfaceIdiom == .pad ? 60 : 80)
-						.rotationEffect(.degrees(180))
-						.overlay {
-							Button {
-								_start()
-							} label: {
-								NBSheetButton(title: .localized("Sign App"), style: .prominent)
-									.padding()
-							}
-							.buttonStyle(.plain)
-							.offset(y: UIDevice.current.userInterfaceIdiom == .pad ? -20 : -40)
-						}
+			.safeAreaInset(edge: .bottom, spacing: 0) {
+				VStack(spacing: AssignTheme.Space.s) {
+					Button {
+						AssignHaptics.tap()
+						_start()
+					} label: {
+						Label(String.localized("Sign App"), systemImage: "signature")
+					}
+					.buttonStyle(AssignPrimaryButtonStyle())
+					.disabled(_isSigning)
+					if let cert = _selectedCert() {
+						Text(String.localized("Signing with %@", arguments: cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? ""))
+							.font(.caption)
+							.foregroundStyle(.secondary)
+							.lineLimit(1)
+					}
 				}
-				.ignoresSafeArea(edges: .bottom)
+				.padding(.horizontal, AssignTheme.Space.l)
+				.padding(.top, AssignTheme.Space.m)
+				.padding(.bottom, AssignTheme.Space.s)
+				.background(.bar)
 			}
 
 			.toolbar {

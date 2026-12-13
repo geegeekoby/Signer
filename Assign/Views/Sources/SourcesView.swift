@@ -71,6 +71,7 @@ struct SourcesView: View {
 					}
 				}
 			}
+			.assignTabBarClearance()
 			.searchable(text: $_searchText, placement: .platform())
 			.overlay {
 				if _filteredSources.isEmpty {
