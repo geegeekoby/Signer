@@ -51,13 +51,15 @@ final class AssignAppsManager: ObservableObject {
 	}
 
 	enum HostError: Error, LocalizedError {
-		case missingApp, patchFailed(Int32), signFailed, noBundleID
+		case missingApp, patchFailed(Int32), signFailed, noBundleID, encrypted, hostCertificateMismatch
 		var errorDescription: String? {
 			switch self {
 			case .missingApp: return "The imported app's files could not be found."
 			case .patchFailed(let c): return "This app's executable can't be prepared for running inside Assign (\(c))."
 			case .signFailed: return "Signing the app for Assign failed."
 			case .noBundleID: return "Assign has no bundle identifier."
+			case .encrypted: return "This IPA is encrypted (App Store copy). Apps that run inside Assign need a decrypted IPA."
+			case .hostCertificateMismatch: return "Assign was installed with a different certificate from the one this iPhone signs apps with (assign-host-certificate)."
 			}
 		}
 	}
@@ -83,6 +85,7 @@ final class AssignAppsManager: ObservableObject {
 		status = .localized("Preparing executable…")
 		guard let bundle = Bundle(url: dest), let exec = bundle.executableURL else { throw HostError.missingApp }
 		let rc = AssignHostPatchExecutable(exec.path)
+		guard rc != -20 else { throw HostError.encrypted }
 		guard rc == 0 else { throw HostError.patchFailed(rc) }
 
 		try await sign(bundleAt: dest)
@@ -111,6 +114,12 @@ final class AssignAppsManager: ObservableObject {
 			guard let hostID = Bundle.main.bundleIdentifier else { throw HostError.noBundleID }
 			status = .localized("Getting Assign's signing identity…")
 			let identity = try await AppleIDManager.shared.prepareIdentity(originalBundleID: hostID, appName: "Assign", exactIdentifier: true)
+			// iOS only lets a process load code signed with a certificate listed in its own profile. Assign
+			// installed by the computer installer carries that computer's certificate, not this iPhone's.
+			let hostSerials = AppleIDManager.hostProfileCertificateSerials()
+			if let serial = identity.certificateSerial, !hostSerials.isEmpty, !hostSerials.contains(serial) {
+				throw HostError.hostCertificateMismatch
+			}
 			keyPath = Storage.shared.getFile(.certificate, from: identity.certificate)?.path ?? ""
 			provisionPath = Storage.shared.getFile(.provision, from: identity.certificate)?.path ?? ""
 			password = identity.certificate.password ?? ""

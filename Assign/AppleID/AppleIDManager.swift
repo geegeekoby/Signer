@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import Security
 import NimbleExtensions
 import UIKit
 import OSLog
@@ -17,6 +18,8 @@ struct AppleIDSigningIdentity {
 	let certificate: CertificatePair
 	let bundleIdentifier: String
 	let isFreeTeam: Bool
+	/// Serial of the development certificate the profile was prepared for (hex, no leading zeros).
+	var certificateSerial: String? = nil
 }
 
 @MainActor
@@ -226,6 +229,30 @@ final class AppleIDManager: ObservableObject {
 	/// than shipped with a profile that doesn't match them, which iOS rejects.
 	static let freeTeamStrippedFolders = ["PlugIns", "Extensions", "Watch", "AppClips"]
 
+	/// Upper-case hex without leading zeros, so Apple's serial strings and certificate serial bytes compare equal.
+	nonisolated static func normalizeSerial(_ hex: String) -> String {
+		let up = hex.uppercased().filter { $0.isHexDigit }
+		let trimmed = String(up.drop(while: { $0 == "0" }))
+		return trimmed.isEmpty ? "0" : trimmed
+	}
+
+	/// Serials of the development certificates inside the running Assign's own embedded profile,
+	/// i.e. the certificates iOS will accept for code loaded into this process.
+	nonisolated static func hostProfileCertificateSerials() -> [String] {
+		guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+			  let data = try? Data(contentsOf: url),
+			  let start = data.range(of: Data("<?xml".utf8)),
+			  let end = data.range(of: Data("</plist>".utf8), options: .backwards),
+			  start.lowerBound < end.upperBound,
+			  let dict = try? PropertyListSerialization.propertyList(from: Data(data[start.lowerBound..<end.upperBound]), options: [], format: nil) as? [String: Any],
+			  let certs = dict["DeveloperCertificates"] as? [Data]
+		else { return [] }
+		return certs.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }.compactMap { cert -> String? in
+			guard let serial = SecCertificateCopySerialNumberData(cert, nil) as Data? else { return nil }
+			return normalizeSerial(serial.map { String(format: "%02X", $0) }.joined())
+		}
+	}
+
 	/// Bundle ID used for an app under this team. Free teams can't claim IDs other people registered,
 	/// so (like other Apple ID sideloaders) we append the team ID.
 	func bundleIdentifier(for original: String, teamID: String) -> String {
@@ -261,7 +288,8 @@ final class AppleIDManager: ObservableObject {
 		let profile = try await dev.downloadProfile(teamID: teamID, appIDID: appID.appIDID)
 
 		let cert = try await storeCertificate(keyDER: keyDER, profile: profile, nickname: "Apple ID • \(identifier)")
-		return AppleIDSigningIdentity(certificate: cert, bundleIdentifier: identifier, isFreeTeam: stored.teamIsFree ?? true)
+		let serial = AppleIDKeychain.getCodable(StoredKey.self, "key.\(teamID)")?.serial
+		return AppleIDSigningIdentity(certificate: cert, bundleIdentifier: identifier, isFreeTeam: stored.teamIsFree ?? true, certificateSerial: serial.map(Self.normalizeSerial))
 	}
 
 	private func storeCertificate(keyDER: Data, profile: Data, nickname: String) async throws -> CertificatePair {

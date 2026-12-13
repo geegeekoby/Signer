@@ -95,6 +95,7 @@ struct RunInAssignSheet: View {
 	let app: AppInfoPresentable
 	@State private var working = false
 	@State private var errorText: String?
+	@State private var directJob: DirectInstallJob?
 
 	var body: some View {
 		NavigationView {
@@ -125,15 +126,28 @@ struct RunInAssignSheet: View {
 					Section { HStack { ProgressView(); Text(status) } }
 				}
 				if let errorText {
-					Section { Text(errorText).foregroundColor(.red).font(.footnote) }
+					Section {
+						AssignIssueCard(issue: AssignIssue(raw: errorText)) { _fix(errorText) }
+							.listRowInsets(EdgeInsets())
+							.listRowBackground(Color.clear)
+					}
 				}
 			}
+			.sheet(item: $directJob) { job in DirectInstallSheet(job: job) }
 			.navigationTitle(String.localized("Run in Assign"))
 			.toolbar {
 				ToolbarItem(placement: .cancellationAction) {
 					Button(String.localized("Close")) { dismiss() }
 				}
 			}
+		}
+	}
+
+	private func _fix(_ raw: String) {
+		switch AssignIssue(raw: raw).fix {
+		case .resignAssign: directJob = DirectInstallJob(kind: .refreshAssign, app: nil, title: "Assign")
+		case .appleID: break
+		default: start()
 		}
 	}
 
@@ -156,12 +170,19 @@ struct RunInAssignSheet: View {
 struct AssignAppsView: View {
 	@ObservedObject private var manager = AssignAppsManager.shared
 	@State private var lastError = AssignAppsManager.shared.lastLaunchError
+	@State private var directJob: DirectInstallJob?
 
 	var body: some View {
 		Form {
 			if let lastError {
 				Section(String.localized("Last launch failed")) {
-					Text(lastError).font(.footnote).foregroundColor(.red)
+					AssignIssueCard(issue: AssignIssue(raw: lastError)) {
+						if AssignIssue(raw: lastError).fix == .resignAssign {
+							directJob = DirectInstallJob(kind: .refreshAssign, app: nil, title: "Assign")
+						}
+					}
+					.listRowInsets(EdgeInsets())
+					.listRowBackground(Color.clear)
 					Button(String.localized("Dismiss")) {
 						manager.clearLastError()
 						self.lastError = nil
@@ -191,6 +212,7 @@ struct AssignAppsView: View {
 				Text(String.localized("Assign Apps run inside Assign, so only Assign counts toward a free Apple ID's 3 active apps and 10 App IDs a week."))
 			}
 		}
+		.sheet(item: $directJob) { job in DirectInstallSheet(job: job) }
 		.navigationTitle(String.localized("Assign Apps"))
 	}
 }

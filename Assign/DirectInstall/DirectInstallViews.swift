@@ -196,6 +196,7 @@ struct DirectInstallSheet: View {
 								case .setup: guideStart = SetupStep.Item(step: .pair)
 								case .appleID: guideStart = SetupStep.Item(step: .appleID)
 								case .retry, .resign: _start()
+								case .resignAssign, .none: break
 								}
 							}
 							.transition(.opacity.combined(with: .move(edge: .bottom)))

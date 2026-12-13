@@ -40,6 +40,15 @@ static int sh_patch_slice(struct mach_header_64 *header, size_t sliceSize, const
 	uint8_t *cmdsStart = (uint8_t *)header + sizeof(struct mach_header_64);
 	if (sizeof(struct mach_header_64) + header->sizeofcmds > sliceSize) return -12;
 
+	// App Store binaries are FairPlay-encrypted; iOS can't map them once re-signed, so refuse up front.
+	{
+		struct load_command *scan = (struct load_command *)cmdsStart;
+		for (uint32_t i = 0; i < header->ncmds; i++) {
+			if (scan->cmd == LC_ENCRYPTION_INFO_64 && ((struct encryption_info_command_64 *)scan)->cryptid != 0) return -20;
+			if (scan->cmd == LC_ENCRYPTION_INFO && ((struct encryption_info_command *)scan)->cryptid != 0) return -20;
+			scan = (struct load_command *)((uint8_t *)scan + scan->cmdsize);
+		}
+	}
 	header->filetype = MH_DYLIB;
 	header->flags |= MH_NO_REEXPORTED_DYLIBS;
 	header->flags &= ~MH_PIE;

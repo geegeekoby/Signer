@@ -11,7 +11,7 @@ import SwiftUI
 import UIKit
 
 struct AssignIssue: Equatable {
-	enum Fix: Equatable { case setup, appleID, retry, resign }
+	enum Fix: Equatable { case setup, appleID, retry, resign, resignAssign, none }
 
 	let title: String
 	let cause: String
@@ -24,13 +24,23 @@ struct AssignIssue: Equatable {
 		case .appleID: return .localized("Check Apple ID")
 		case .retry: return .localized("Try again")
 		case .resign: return .localized("Re-sign")
+		case .resignAssign: return .localized("Re-sign Assign")
+		case .none: return ""
 		}
 	}
 
 	init(raw: String) {
 		self.raw = raw
 		let e = raw.lowercased()
-		if e.contains("0xe8008015") || e.contains("applicationverificationfailed") || e.contains("valid provisioning profile") || e.contains("embedded.mobileprovision") {
+		if e.contains("is encrypted") || e.contains("cryptid") {
+			title = .localized("This IPA is encrypted")
+			cause = .localized("App Store copies are encrypted and can't run inside Assign. Import a decrypted IPA of this app instead.")
+			fix = .none
+		} else if e.contains("assign-host-certificate") || (e.contains("code signature invalid") && (e.contains("dlopen") || e.contains("load the app"))) {
+			title = .localized("Assign needs this iPhone's certificate")
+			cause = .localized("iOS only loads apps into Assign when they're signed with the same certificate as Assign itself. Re-sign Assign on this iPhone, then add the app again. If you already did, this IPA can't run inside Assign; use Sign & Install instead.")
+			fix = .resignAssign
+		} else if e.contains("0xe8008015") || e.contains("applicationverificationfailed") || e.contains("valid provisioning profile") || e.contains("embedded.mobileprovision") {
 			// Checked first: these messages mention the profile and Apple ID, but the fix is a fresh signature.
 			title = .localized("Signing profile didn't match")
 			cause = .localized("iOS couldn't match the app's signature to its provisioning profile, so it refused to install it. Re-sign the app and install again.")
@@ -89,13 +99,15 @@ struct AssignIssueCard: View {
 				}
 				Spacer(minLength: 0)
 			}
-			Button {
-				AssignHaptics.tap()
-				onFix()
-			} label: {
-				Text(issue.fixTitle)
+			if issue.fix != .none {
+				Button {
+					AssignHaptics.tap()
+					onFix()
+				} label: {
+					Text(issue.fixTitle)
+				}
+				.buttonStyle(AssignSecondaryButtonStyle())
 			}
-			.buttonStyle(AssignSecondaryButtonStyle())
 
 			DisclosureGroup(isExpanded: $_showDetails) {
 				VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
