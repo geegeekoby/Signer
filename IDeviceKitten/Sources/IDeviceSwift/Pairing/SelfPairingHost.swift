@@ -165,7 +165,14 @@ public final class SelfPairingHost: NSObject, NetServiceDelegate {
 	}
 
 	public func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
-		onStatus?("Bonjour advertising failed: \(errorDict)")
+		// -72000 is what NetService reports when iOS's local-network policy denies the advertisement
+		// (Local Network permission off for Assign, or the service type not allowed).
+		let code = errorDict[NetService.errorCode]?.intValue ?? 0
+		if code == -72000 {
+			onStatus?("iOS blocked Assign from advertising for pairing (error -72000). Check Settings › Privacy & Security › Local Network › Assign is on, then try again. If it still fails, run the latest Assign Installer on a computer instead; it adds a RemotePairing record over USB, so this step isn't needed.")
+		} else {
+			onStatus?("Bonjour advertising failed: \(errorDict)")
+		}
 	}
 
 	private static let _pinCallback: @convention(c) (UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Void = { pin, ctx in
