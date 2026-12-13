@@ -15,6 +15,7 @@ clean:
 	rm -rf Payload
 
 deps:
+	bash scripts/patch-zsign.sh
 	rm -rf deps || true
 	mkdir -p deps
 

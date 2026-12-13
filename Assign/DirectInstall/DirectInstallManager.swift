@@ -238,9 +238,14 @@ final class DirectInstallManager: ObservableObject {
 		var options = OptionsManager.shared.options
 		options.appIdentifier = identity.bundleIdentifier
 		options.signingOption = .default
+		// The profile Apple issues is the only source of truth: embed it, and sign with exactly its
+		// entitlements (no merged or custom entitlements the free profile doesn't grant).
+		options.removeProvisioning = false
+		options.mergeEntitlements = false
+		options.appEntitlementsFile = nil
 		options.post_installAppAfterSigned = false
 		if identity.isFreeTeam {
-			options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
+			options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
 		}
 		appleID.status = .localized("Signing…")
 		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in

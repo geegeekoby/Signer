@@ -221,6 +221,11 @@ final class AppleIDManager: ObservableObject {
 		return key.privateKeyDER
 	}
 
+	/// Folders removed before free-account signing. Each extension, watch app or App Clip would need
+	/// its own App ID and profile (free accounts get 10 App IDs a week), so they're stripped rather
+	/// than shipped with a profile that doesn't match them, which iOS rejects.
+	static let freeTeamStrippedFolders = ["PlugIns", "Extensions", "Watch", "AppClips"]
+
 	/// Bundle ID used for an app under this team. Free teams can't claim IDs other people registered,
 	/// so (like other Apple ID sideloaders) we append the team ID.
 	func bundleIdentifier(for original: String, teamID: String) -> String {
@@ -291,10 +296,15 @@ final class AppleIDManager: ObservableObject {
 				var options = OptionsManager.shared.options
 				options.appIdentifier = identity.bundleIdentifier
 				options.signingOption = .default
+				// The profile Apple issues is the only source of truth: embed it, and sign with exactly its
+				// entitlements (no merged or custom entitlements the free profile doesn't grant).
+				options.removeProvisioning = false
+				options.mergeEntitlements = false
+				options.appEntitlementsFile = nil
 				options.post_installAppAfterSigned = true
 				if identity.isFreeTeam {
 					// Each extension would need its own App ID (free accounts get 10 a week), so drop them.
-					options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
+					options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
 				}
 				status = .localized("Signing…")
 				FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in

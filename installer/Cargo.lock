@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "assign-installer"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "idevice",
  "isideload",
@@ -1371,8 +1371,6 @@ dependencies = [
 [[package]]
 name = "idevice"
 version = "0.1.68"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d7799c8497cef60ddfd38f7d92e267b9fa5d0b18e7691d31041453007400ca"
 dependencies = [
  "aes 0.8.4",
  "async-stream",

@@ -11,7 +11,7 @@ import SwiftUI
 import UIKit
 
 struct AssignIssue: Equatable {
-	enum Fix: Equatable { case setup, appleID, retry }
+	enum Fix: Equatable { case setup, appleID, retry, resign }
 
 	let title: String
 	let cause: String
@@ -23,13 +23,23 @@ struct AssignIssue: Equatable {
 		case .setup: return .localized("Fix setup")
 		case .appleID: return .localized("Check Apple ID")
 		case .retry: return .localized("Try again")
+		case .resign: return .localized("Re-sign")
 		}
 	}
 
 	init(raw: String) {
 		self.raw = raw
 		let e = raw.lowercased()
-		if e.contains("brokenpipe") || e.contains("broken pipe") || e.contains("afc") {
+		if e.contains("0xe8008015") || e.contains("applicationverificationfailed") || e.contains("valid provisioning profile") || e.contains("embedded.mobileprovision") {
+			// Checked first: these messages mention the profile and Apple ID, but the fix is a fresh signature.
+			title = .localized("Signing profile didn't match")
+			cause = .localized("iOS couldn't match the app's signature to its provisioning profile, so it refused to install it. Re-sign the app and install again.")
+			fix = .resign
+		} else if (e.contains("brokenpipe") || e.contains("broken pipe")) && (e.contains("secure session") || e.contains("pairing record") || e.contains("pair record")) || e.contains("could not open afc") {
+			title = .localized("Connection record removed")
+			cause = .localized("This iPhone no longer trusts Assign (for example after Unpair in Developer settings). Run Assign Installer on your computer again, then try the install.")
+			fix = .setup
+		} else if e.contains("brokenpipe") || e.contains("broken pipe") || e.contains("afc") {
 			title = .localized("Lost the connection to iOS")
 			cause = .localized("The link to this iPhone's installer dropped mid-upload.")
 			fix = .setup

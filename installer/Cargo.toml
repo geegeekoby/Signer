@@ -1,6 +1,6 @@
 [package]
 name = "assign-installer"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 description = "Assign Installer: puts Assign on an iPhone over USB with your own Apple ID"
 license = "GPL-3.0-only"
@@ -27,3 +27,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 opt-level = 3
 lto = "thin"
 strip = true
+
+# Assign: idevice 0.1.68 with readable paired-host details (see vendor/idevice/src/remote_pairing/mod.rs).
+[patch.crates-io]
+idevice = { path = "vendor/idevice" }

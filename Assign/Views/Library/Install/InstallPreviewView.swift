@@ -53,7 +53,7 @@ struct InstallPreviewView: View {
 			if let _errorText {
 				ScrollView {
 					AssignIssueCard(issue: AssignIssue(raw: _errorText)) {
-						if AssignIssue(raw: _errorText).fix == .retry {
+						if [.retry, .resign].contains(AssignIssue(raw: _errorText).fix) {
 							HeartbeatManager.shared.start(true)
 							dismiss()
 						} else {

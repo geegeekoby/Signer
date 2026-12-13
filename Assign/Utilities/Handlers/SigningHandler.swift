@@ -115,6 +115,11 @@ final class SigningHandler: NSObject {
 			appCertificate != nil
 		{
 			try await handler.sign()
+			// iOS refuses a developer-signed app without its profile (0xe8008015), so never hand one on.
+			if handler.hadError == nil, !_options.removeProvisioning,
+			   !_fileManager.fileExists(atPath: movedAppPath.appendingPathComponent("embedded.mobileprovision").path) {
+				throw SigningFileHandlerError.missingProvisioningProfile
+			}
 //		} else if _options.signingOption == .adhoc {
 //			try await handler.adhocSign()
 		} else if _options.signingOption == .onlyModify {
@@ -566,6 +571,7 @@ enum SigningFileHandlerError: Error, LocalizedError {
 	case missingCertifcate
 	case disinjectFailed
 	case signFailed
+	case missingProvisioningProfile
 	
 	var errorDescription: String? {
 		switch self {
@@ -574,6 +580,7 @@ enum SigningFileHandlerError: Error, LocalizedError {
 		case .missingCertifcate: "No certificate was specified."
 		case .disinjectFailed: "Removing mach-O load paths failed."
 		case .signFailed: "Signing failed."
+		case .missingProvisioningProfile: "Signing finished without embedding the provisioning profile (embedded.mobileprovision), so iOS would reject the app (0xe8008015). Re-sign the app."
 		}
 	}
 }
