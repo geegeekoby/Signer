@@ -15,6 +15,7 @@ export type AppRecord = {
   sessionid?: string;
   dsUserId?: string;
   bearer?: string;
+  click?: string;        // deep link for the ntfy Click action (e.g. assign://run?id=...)
   sessionAt?: number;      // when the session was last captured
   updatedAt: number;
   expired?: boolean;

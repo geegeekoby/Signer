@@ -23,12 +23,18 @@ struct AppleIDSignSheet: View {
 	@State private var working = false
 	@State private var errorText: String?
 	@State private var directJob: DirectInstallJob?
+	@State private var method = "off"
 
 	var body: some View {
 		NavigationView {
 			Form {
 				Section {
 					LabeledContent(String.localized("App"), value: app.name ?? "")
+					Picker(String.localized("Notifications"), selection: $method) {
+						Text(String.localized("Off")).tag("off")
+						Text(String.localized("Local")).tag("local")
+						Text(String.localized("Cloud")).tag("cloud")
+					}
 					LabeledContent(String.localized("Bundle ID"), value: app.identifier ?? "")
 				}
 				if manager.signedInAppleID == nil {
@@ -77,11 +83,15 @@ struct AppleIDSignSheet: View {
 	private func start() {
 		working = true
 		errorText = nil
+		let chosen = method
 		manager.signAndInstall(app) { error in
 			working = false
 			if let error {
 				errorText = error.localizedDescription
 			} else {
+				if chosen != "off", let bid = app.identifier {
+					Task { await NotificationsManager.shared.register(id: bid, bundleId: bid, name: app.name ?? bid, method: chosen) }
+				}
 				dismiss()
 			}
 		}
@@ -96,12 +106,18 @@ struct RunInAssignSheet: View {
 	@State private var working = false
 	@State private var errorText: String?
 	@State private var directJob: DirectInstallJob?
+	@State private var method = "off"
 
 	var body: some View {
 		NavigationView {
 			Form {
 				Section {
 					LabeledContent(String.localized("App"), value: app.name ?? "")
+					Picker(String.localized("Notifications"), selection: $method) {
+						Text(String.localized("Off")).tag("off")
+						Text(String.localized("Local")).tag("local")
+						Text(String.localized("Cloud")).tag("cloud")
+					}
 				} footer: {
 					Text(String.localized("Runs the app inside Assign instead of installing it, so it doesn't use one of your Apple ID's app slots or App IDs. Assign restarts into the app; open Assign again to come back. Some apps (extensions, push, iCloud, app groups) won't fully work."))
 				}
@@ -157,6 +173,7 @@ struct RunInAssignSheet: View {
 		Task { @MainActor in
 			do {
 				let hosted = try await apps.add(app)
+				if method != "off" { apps.setNotify(hosted, method: method) }
 				apps.launch(hosted)
 			} catch {
 				errorText = error.localizedDescription

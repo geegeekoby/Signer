@@ -64,6 +64,14 @@ struct AssignApp: App {
 	
 	private func _handleURL(_ url: URL) {
 		if url.scheme == "assign" {
+			/// assign://run?id=<id> (or assign://run/<id>): open a Run in Assign app directly.
+			if url.host == "run" {
+				let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+				let id = comps?.queryItems?.first(where: { $0.name == "id" })?.value
+					?? url.pathComponents.first(where: { $0 != "/" })
+				if let id, !id.isEmpty { AssignAppsManager.shared.launch(id: id) }
+				return
+			}
 			/// assign://refresh[?all=1][&close=1]: refresh due apps (or all tracked apps) now.
 			if url.host == "refresh" {
 				let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
