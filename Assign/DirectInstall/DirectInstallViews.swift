@@ -24,6 +24,8 @@ struct DirectInstallJob: Identifiable {
 	let kind: Kind
 	let app: AppInfoPresentable?
 	var title: String
+	/// Notification method chosen for a Sign & Install (off/local/cloud).
+	var notifyMethod: String = "off"
 }
 
 // MARK: - Setup overview (Settings › On-device install)
@@ -182,6 +184,7 @@ struct DirectInstallSheet: View {
 	@ObservedObject private var appleID = AppleIDManager.shared
 	@StateObject private var viewModel = InstallerStatusViewModel(isIdevice: true)
 	let job: DirectInstallJob
+	@State private var notifyMethod = "off"
 	@State private var errorText: String?
 	@State private var started = false
 	@State private var finished = false
@@ -195,6 +198,7 @@ struct DirectInstallSheet: View {
 				ScrollView {
 					VStack(spacing: AssignTheme.Space.xl) {
 						_header()
+						if case .appleID = job.kind, !started { _notifyRow() }
 						if !manager.isReady && !started {
 							_setupCard()
 						}
@@ -238,6 +242,27 @@ struct DirectInstallSheet: View {
 			}
 			.onAppear { manager.refreshVPN() }
 		}
+	}
+
+	@ViewBuilder private func _notifyRow() -> some View {
+		VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
+			Picker(selection: $notifyMethod) {
+				Text(String.localized("Off")).tag("off")
+				Text(String.localized("Local")).tag("local")
+				Text(String.localized("Cloud")).tag("cloud")
+			} label: {
+				Label(String.localized("Notifications"), systemImage: "bell.badge")
+			}
+			.pickerStyle(.menu)
+			if notifyMethod == "cloud" && !NotificationsManager.shared.isPaired {
+				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
+					.font(.footnote).foregroundStyle(.secondary)
+			}
+		}
+		.padding(AssignTheme.Space.l)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.assignCardBackground()
+		.onAppear { notifyMethod = NotificationsManager.defaultMethod(bundleId: job.app?.identifier) }
 	}
 
 	@ViewBuilder private func _header() -> some View {
@@ -370,7 +395,7 @@ struct DirectInstallSheet: View {
 					try await manager.install(app, viewModel: viewModel)
 				case .appleID:
 					guard let app = job.app else { return }
-					try await manager.signWithAppleIDAndInstall(app, viewModel: viewModel)
+					try await manager.signWithAppleIDAndInstall(app, viewModel: viewModel, notifyMethod: notifyMethod)
 				case .refresh(let record):
 					try await manager.refresh(record, viewModel: viewModel)
 				case .refreshAssign:

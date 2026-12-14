@@ -95,6 +95,35 @@ struct NotificationsView: View {
 			} footer: {
 				Text(String.localized("Cloud pushes to your lock screen via ntfy even when the app is closed (Instagram first). Local shows on-device notifications while the app runs. A notification tap opens the app via assign://run."))
 			}
+			Section {
+				if notify.signedApps.isEmpty {
+					Text(String.localized("No Sign & Install apps registered yet. Pick Local or Cloud under Notifications on the Sign screen."))
+						.foregroundStyle(.secondary)
+				}
+				ForEach(notify.signedApps) { app in
+					HStack {
+						VStack(alignment: .leading) {
+							Text(app.name)
+							Text(app.bundleId).font(.caption).foregroundStyle(.secondary)
+						}
+						Spacer()
+						Picker("", selection: Binding(
+							get: { app.method },
+							set: { notify.setSignedMethod(app, method: $0) }
+						)) {
+							Text(String.localized("Off")).tag("off")
+							Text(String.localized("Local")).tag("local")
+							Text(String.localized("Cloud")).tag("cloud")
+						}
+						.pickerStyle(.menu)
+						.labelsHidden()
+					}
+				}
+			} header: {
+				Text(String.localized("Sign & Install apps"))
+			} footer: {
+				Text(String.localized("Apps you signed & installed with Assign and gave Local or Cloud notifications. Changing Cloud here updates Assign Web, but the notifier inside an installed app is only added when you sign & install it again with Cloud."))
+			}
 		}
 		.navigationTitle(String.localized("Notifications"))
 		.onAppear { notify.requestAuthorization() }

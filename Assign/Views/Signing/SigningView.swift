@@ -34,6 +34,9 @@ struct SigningView: View {
 	/// handed to a presenter that only the Library tab observes, so from anywhere else
 	/// (or while this cover was still animating away) the sheet never appeared.
 	@State private var _directJob: DirectInstallJob?
+	@ObservedObject private var _notify = NotificationsManager.shared
+	@State private var _notifyMethod = "off"
+	@State private var _notifyTouched = false
 
 	private enum _Method: Hashable { case appleID, certificate }
 	private enum _Target: Hashable { case thisDevice, anotherDevice }
@@ -235,6 +238,7 @@ extension SigningView {
 					bindingValue: $_temporaryOptions.appName
 				)
 			}
+			if _method == .appleID && _target == .thisDevice { _notificationsRow() }
 			_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
 				SigningPropertiesView(
 					title: .localized("Identifier"),
@@ -314,6 +318,27 @@ extension SigningView {
 			if _method == .appleID {
 				Text(String.localized("Apple ID signing uses the app as is. Switch to Certificate to apply the changes below."))
 			}
+		}
+	}
+
+	@ViewBuilder
+	private func _notificationsRow() -> some View {
+		VStack(alignment: .leading, spacing: 4) {
+			Picker(selection: Binding(get: { _notifyMethod }, set: { _notifyMethod = $0; _notifyTouched = true; NotificationsManager.rememberChoice(bundleId: app.identifier, method: $0) })) {
+				Text(String.localized("Off")).tag("off")
+				Text(String.localized("Local")).tag("local")
+				Text(String.localized("Cloud")).tag("cloud")
+			} label: {
+				Label(String.localized("Notifications"), systemImage: "bell.badge")
+			}
+			.pickerStyle(.menu)
+			if _notifyMethod == "cloud" && !_notify.isPaired {
+				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
+					.font(.footnote).foregroundStyle(.secondary)
+			}
+		}
+		.onAppear {
+			if !_notifyTouched { _notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier) }
 		}
 	}
 
@@ -404,14 +429,19 @@ extension SigningView {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {
 				AssignHaptics.tap()
-				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: _notifyMethod)
 			} else {
 				_isSigning = true
-				_appleID.signAndInstall(app) { error in
+				let chosen = _notifyMethod
+				NotificationsManager.rememberChoice(bundleId: app.identifier, method: chosen)
+				_appleID.signAndInstall(app, method: chosen) { error in
 					_isSigning = false
 					if let error {
 						_errorText = error.localizedDescription
 					} else {
+						if chosen != "off" {
+							NotificationsManager.shared.recordSigned(bundleId: app.identifier, name: app.name ?? (app.identifier ?? "App"), method: chosen)
+						}
 						AssignHaptics.success()
 						dismiss()
 					}

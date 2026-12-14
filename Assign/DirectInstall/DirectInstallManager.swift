@@ -259,7 +259,7 @@ final class DirectInstallManager: ObservableObject {
 
 	// MARK: Sign with Apple ID + install
 	/// Signs a Library app with the signed-in Apple ID and installs it on this iPhone.
-	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel) async throws {
+	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel, notifyMethod: String = "off") async throws {
 		guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
 		let appleID = AppleIDManager.shared
 		let identity = try await appleID.prepareIdentity(
@@ -279,6 +279,7 @@ final class DirectInstallManager: ObservableObject {
 		if identity.isFreeTeam {
 			options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
 		}
+		NotificationsManager.shared.prepareSign(method: isAssign ? "off" : notifyMethod, bundleId: original)
 		appleID.status = .localized("Signing…")
 		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
 			FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in
@@ -305,6 +306,10 @@ final class DirectInstallManager: ObservableObject {
 		} catch {
 			if let previous { remember(previous) } else { forget(fresh) }
 			throw error
+		}
+		if !isAssign { NotificationsManager.rememberChoice(bundleId: original, method: notifyMethod) }
+		if !isAssign, notifyMethod != "off" {
+			NotificationsManager.shared.recordSigned(bundleId: original, name: app.name ?? original, method: notifyMethod)
 		}
 	}
 
