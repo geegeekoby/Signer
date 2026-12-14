@@ -19,6 +19,8 @@ struct AssignHostedApp: Codable, Identifiable, Hashable {
 	/// Relative to Documents.
 	var bundlePath: String
 	var dataPath: String
+	/// Notification method for this app: "off" | "local" | "cloud".
+	var notify: String? = nil
 }
 
 @MainActor
@@ -154,8 +156,31 @@ final class AssignAppsManager: ObservableObject {
 
 	/// Queues the app for Assign's next launch and restarts Assign into it.
 	func launch(_ app: AssignHostedApp) {
-		UserDefaults.standard.set(["bundle": app.bundlePath, "data": app.dataPath], forKey: "AssignHost.pendingLaunch")
+		var dict: [String: Any] = ["bundle": app.bundlePath, "data": app.dataPath]
+		let method = app.notify ?? "off"
+		if method == "cloud" || method == "local", let token = NotificationsManager.shared.token {
+			dict["notifyBase"] = NotificationsManager.shared.base
+			dict["notifyToken"] = token
+			dict["notifyBundleId"] = app.bundleIdentifier
+			dict["notifyMethod"] = method
+		}
+		UserDefaults.standard.set(dict, forKey: "AssignHost.pendingLaunch")
 		UserDefaults.standard.synchronize()
 		AssignHostRelaunch()
+	}
+
+	/// Launch a hosted app by id (used by the assign://run?id= deep link).
+	func launch(id: String) {
+		guard let app = apps.first(where: { $0.id == id }) else { return }
+		launch(app)
+	}
+
+	/// Set an app's notification method, persist it, and register it with Assign Web.
+	func setNotify(_ app: AssignHostedApp, method: String) {
+		guard let i = apps.firstIndex(where: { $0.id == app.id }) else { return }
+		apps[i].notify = method
+		save()
+		let a = apps[i]
+		Task { await NotificationsManager.shared.register(id: a.id, bundleId: a.bundleIdentifier, name: a.name, method: method, click: "assign://run?id=\(a.id)") }
 	}
 }

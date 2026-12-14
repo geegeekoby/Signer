@@ -1,0 +1,90 @@
+//
+//  NotificationsManager.swift
+//  Assign (GPL-3.0-or-later)
+//
+//  Pairs Assign with Assign Web, registers Run in Assign apps for notifications,
+//  and (via AssignHost) captures a Cloud app's session in-process. Never logs the session.
+//
+
+import Foundation
+import UserNotifications
+
+@MainActor
+final class NotificationsManager: ObservableObject {
+	static let shared = NotificationsManager()
+
+	static let defaultBase = "https://signer-web-uniqu3nam3-4589.vercel.app"
+
+	private let d = UserDefaults.standard
+	private let baseKey = "Assign.notify.base"
+	private let tokenKey = "Assign.notify.token"
+	private let topicKey = "Assign.notify.topic"
+
+	@Published private(set) var isPaired: Bool = false
+	@Published private(set) var topic: String = ""
+
+	var base: String { d.string(forKey: baseKey) ?? Self.defaultBase }
+	var token: String? { d.string(forKey: tokenKey) }
+	var ntfyTopicURL: URL? { topic.isEmpty ? nil : URL(string: "ntfy://ntfy.sh/\(topic)") }
+	var ntfyWebURL: URL? { topic.isEmpty ? nil : URL(string: "https://ntfy.sh/\(topic)") }
+
+	private init() {
+		isPaired = token != nil
+		topic = d.string(forKey: topicKey) ?? ""
+	}
+
+	func setBase(_ s: String) { if !s.isEmpty { d.set(s, forKey: baseKey) } }
+
+	private struct PairResponse: Decodable { let token: String; let ntfyTopic: String? }
+
+	func pair(code: String) async throws {
+		guard let url = URL(string: base + "/api/notify?op=pair") else { throw URLError(.badURL) }
+		var req = URLRequest(url: url)
+		req.httpMethod = "POST"
+		req.setValue("application/json", forHTTPHeaderField: "content-type")
+		req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code])
+		let (data, resp) = try await URLSession.shared.data(for: req)
+		guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+			throw NSError(domain: "Assign", code: 1, userInfo: [NSLocalizedDescriptionKey: "Pairing failed. Check the code — it expires after 10 minutes."])
+		}
+		let pr = try JSONDecoder().decode(PairResponse.self, from: data)
+		d.set(pr.token, forKey: tokenKey)
+		if let t = pr.ntfyTopic, !t.isEmpty { d.set(t, forKey: topicKey); topic = t }
+		isPaired = true
+	}
+
+	func unpair() {
+		d.removeObject(forKey: tokenKey)
+		d.removeObject(forKey: topicKey)
+		isPaired = false
+		topic = ""
+	}
+
+	/// Registers a Run in Assign app with Assign Web so it shows up in notification settings.
+	func register(id: String, bundleId: String, name: String, method: String, click: String? = nil) async {
+		guard let tok = token, let url = URL(string: base + "/api/notify?op=register") else { return }
+		var req = URLRequest(url: url)
+		req.httpMethod = "POST"
+		req.setValue("application/json", forHTTPHeaderField: "content-type")
+		req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+		var body: [String: Any] = ["bundleId": bundleId, "name": name, "method": method]
+		if let click { body["click"] = click }
+		req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+		_ = try? await URLSession.shared.data(for: req)
+	}
+
+	func requestAuthorization() {
+		UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+	}
+
+	/// Minimal Local path: show a local notification branded with the guest app's name.
+	func showLocal(appName: String, body: String) {
+		requestAuthorization()
+		let c = UNMutableNotificationContent()
+		c.title = appName
+		c.body = body
+		c.sound = .default
+		let req = UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)
+		UNUserNotificationCenter.current().add(req)
+	}
+}

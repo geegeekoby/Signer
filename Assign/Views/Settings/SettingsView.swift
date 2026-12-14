@@ -36,6 +36,9 @@ struct SettingsView: View {
 				}
 				
 				NBSection(.localized("Installing")) {
+					NavigationLink(destination: NotificationsView()) {
+						_label(.localized("Notifications"), "bell.badge.fill")
+					}
 					NavigationLink(destination: DirectInstallSetupView()) {
 						_label(.localized("On-device install"), "iphone.and.arrow.forward")
 					}

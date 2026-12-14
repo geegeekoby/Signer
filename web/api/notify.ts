@@ -97,12 +97,13 @@ async function pair(req: Request) {
 async function register(req: Request) {
   const c = await loadCfg();
   if (!c.devices[bearer(req)]) return json({ error: "forbidden" }, 403);
-  const body = (await req.json().catch(() => ({}))) as { bundleId?: string; name?: string; method?: NotifyMethod };
+  const body = (await req.json().catch(() => ({}))) as { bundleId?: string; name?: string; method?: NotifyMethod; click?: string };
   if (!body.bundleId) return json({ error: "bundleId required" }, 400);
   const method: NotifyMethod = body.method === "local" || body.method === "cloud" ? body.method : "off";
   const a = c.apps[body.bundleId] || { bundleId: body.bundleId, method, updatedAt: 0 };
   a.name = body.name || a.name;
   if (body.method) a.method = method;
+  if (typeof body.click === "string" && body.click) a.click = body.click;
   a.updatedAt = Date.now(); c.apps[body.bundleId] = a; await saveCfg(c);
   return json({ ok: true });
 }
@@ -159,7 +160,7 @@ async function poll(req: Request) {
       if (lastTs === 0) { c.seen[a.bundleId] = res.maxTs; changed = true; }
       else {
         for (const e of res.events) {
-          const ok = await pushNtfy(c.topic, { title: "Instagram", body: e.sender + ": " + e.preview, click: "instagram://direct-inbox", tags: "speech_balloon" });
+          const ok = await pushNtfy(c.topic, { title: "Instagram", body: e.sender + ": " + e.preview, click: a.click || "instagram://direct-inbox", tags: "speech_balloon" });
           if (ok) pushed++;
         }
         if (res.maxTs > lastTs) { c.seen[a.bundleId] = res.maxTs; changed = true; }
