@@ -21,6 +21,44 @@ struct InstallPreviewView: View {
 	@State private var progressTask: Task<Void, Never>?
 	@State private var _errorText: String?
 	@State private var _showSetup = false
+	@State private var _awaitingNotifyChoice = false
+	@State private var _notifyConfirmed = false
+	@State private var _notifyMethod = "off"
+
+	@ViewBuilder private func _notifyChoice() -> some View {
+		VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
+			Text(String.localized("Notifications")).font(AssignFont.label)
+			Picker(String.localized("Notifications"), selection: $_notifyMethod) {
+				Text(String.localized("Off")).tag("off")
+				Text(String.localized("Local")).tag("local")
+				Text(String.localized("Cloud")).tag("cloud")
+			}
+			.pickerStyle(.segmented)
+			if _notifyMethod == "cloud" && !NotificationsManager.shared.isPaired {
+				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
+					.font(.footnote).foregroundStyle(.secondary)
+			} else if _notifyMethod == "cloud" {
+				Text(String.localized("Cloud works if this app was signed with Cloud (it contains Assign's notifier). Assign remembers this choice for next time."))
+					.font(.footnote).foregroundStyle(.secondary)
+			}
+			Button(String.localized("Continue")) {
+				AssignHaptics.tap()
+				_awaitingNotifyChoice = false
+				_notifyConfirmed = true
+				NotificationsManager.rememberChoice(bundleId: app.identifier, method: _notifyMethod)
+				_applyNotifyChoice()
+				_install()
+			}
+			.buttonStyle(AssignPrimaryButtonStyle())
+		}
+		.padding(AssignTheme.Space.m)
+		.assignCardBackground()
+	}
+
+	private func _applyNotifyChoice() {
+		guard _notifyMethod != "off", let bid = app.identifier else { return }
+		NotificationsManager.shared.recordSigned(bundleId: bid, name: app.name ?? bid, method: _notifyMethod)
+	}
 	
 	var app: AppInfoPresentable
 	@StateObject var viewModel: InstallerStatusViewModel
@@ -39,6 +77,7 @@ struct InstallPreviewView: View {
 	// MARK: Body
 	var body: some View {
 		VStack(alignment: .leading, spacing: AssignTheme.Space.l) {
+			if _awaitingNotifyChoice { _notifyChoice() }
 			HStack(spacing: AssignTheme.Space.m) {
 				InstallProgressView(app: app, viewModel: viewModel)
 					.frame(width: 60, height: 60)
@@ -112,7 +151,18 @@ struct InstallPreviewView: View {
 				}
 			}
 		}
-		.onAppear(perform: _install)
+		.onAppear {
+			guard !isSharing else { _install(); return }
+			if let last = NotificationsManager.lastChoice(bundleId: app.identifier) {
+				_notifyMethod = last
+				_notifyConfirmed = true
+				_applyNotifyChoice()
+				_install()
+			} else {
+				_notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier)
+				_awaitingNotifyChoice = true
+			}
+		}
 		
 		#if !targetEnvironment(macCatalyst)
 		.onAppear {

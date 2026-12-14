@@ -307,6 +307,7 @@ final class DirectInstallManager: ObservableObject {
 			if let previous { remember(previous) } else { forget(fresh) }
 			throw error
 		}
+		if !isAssign { NotificationsManager.rememberChoice(bundleId: original, method: notifyMethod) }
 		if !isAssign, notifyMethod != "off" {
 			NotificationsManager.shared.recordSigned(bundleId: original, name: app.name ?? original, method: notifyMethod)
 		}

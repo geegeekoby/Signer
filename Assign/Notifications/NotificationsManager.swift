@@ -47,8 +47,25 @@ final class NotificationsManager: ObservableObject {
 		}
 	}
 
-	/// Default choice for the Notifications picker: Cloud for Instagram when Assign is paired with Assign Web, otherwise Off.
+	private static let lastKey = "Assign.notify.lastChoice"
+
+	/// The notification method last chosen for this app, if any.
+	static func lastChoice(bundleId: String?) -> String? {
+		guard let bundleId, let d = UserDefaults.standard.dictionary(forKey: lastKey) as? [String: String] else { return nil }
+		return d[bundleId]
+	}
+
+	static func rememberChoice(bundleId: String?, method: String) {
+		guard let bundleId else { return }
+		var d = (UserDefaults.standard.dictionary(forKey: lastKey) as? [String: String]) ?? [:]
+		d[bundleId] = method
+		UserDefaults.standard.set(d, forKey: lastKey)
+	}
+
+	/// Default choice for the Notifications picker: the app's last choice if there is one, otherwise Cloud for
+	/// Instagram when Assign is paired with Assign Web, otherwise Off.
 	static func defaultMethod(bundleId: String?) -> String {
+		if let last = lastChoice(bundleId: bundleId) { return last }
 		let paired = NotificationsManager.shared.isPaired
 		if paired, let b = bundleId, b.hasPrefix("com.burbn.instagram") { return "cloud" }
 		return "off"
@@ -66,6 +83,7 @@ final class NotificationsManager: ObservableObject {
 	/// Called after a successful Sign & Install: remembers the choice and registers the app with Assign Web.
 	func recordSigned(bundleId: String?, name: String, method: String) {
 		guard let bundleId else { return }
+		rememberChoice(bundleId: bundleId, method: method)
 		signedApps.removeAll { $0.bundleId == bundleId }
 		if method != "off" { signedApps.append(SignedNotifyApp(bundleId: bundleId, name: name, method: method)) }
 		_saveSigned()
@@ -75,6 +93,7 @@ final class NotificationsManager: ObservableObject {
 	func setSignedMethod(_ app: SignedNotifyApp, method: String) {
 		guard let i = signedApps.firstIndex(where: { $0.bundleId == app.bundleId }) else { return }
 		signedApps[i].method = method
+		rememberChoice(bundleId: app.bundleId, method: method)
 		_saveSigned()
 		let a = signedApps[i]
 		Task { await register(id: a.bundleId, bundleId: a.bundleId, name: a.name, method: method) }

@@ -441,6 +441,7 @@ extension SigningView {
 			} else {
 				_isSigning = true
 				let chosen = _notifyMethod
+				NotificationsManager.rememberChoice(bundleId: app.identifier, method: chosen)
 				_appleID.signAndInstall(app, method: chosen) { error in
 					_isSigning = false
 					if let error {
