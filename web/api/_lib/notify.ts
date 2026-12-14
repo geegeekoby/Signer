@@ -19,6 +19,8 @@ export type AppRecord = {
   updatedAt: number;
   expired?: boolean;
   expiredNotified?: boolean;
+  backoffUntil?: number;   // throttle/challenge: skip until this time
+  backoffNotified?: boolean;
 };
 
 export type NotifyConfig = {
@@ -81,7 +83,7 @@ type IGInbox = { status?: string; viewer?: { pk?: string | number }; inbox?: { t
 
 export type IGResult =
   | { ok: true; events: { sender: string; preview: string; ts: number }[]; maxTs: number }
-  | { ok: false; expired: boolean };
+  | { ok: false; reason: "expired" | "throttled" };
 
 export async function pollInstagram(auth: AppRecord, lastTs: number): Promise<IGResult> {
   const cookie = "sessionid=" + (auth.sessionid || "") + (auth.dsUserId ? "; ds_user_id=" + auth.dsUserId : "");
@@ -98,9 +100,16 @@ export async function pollInstagram(auth: AppRecord, lastTs: number): Promise<IG
       signal: AbortSignal.timeout(15000),
     });
   } catch { return { ok: true, events: [], maxTs: lastTs }; } // transient network error: skip this round
-  if (r.status === 401 || r.status === 403) return { ok: false, expired: true };
-  const j = (await r.json().catch(() => ({}))) as IGInbox;
-  if (j.status && j.status !== "ok") return { ok: false, expired: true };
+  if (r.status === 429) return { ok: false, reason: "throttled" };
+  const raw = await r.text().catch(() => "");
+  if (r.status === 401 || r.status === 403) {
+    return { ok: false, reason: /checkpoint|challenge/i.test(raw) ? "throttled" : "expired" };
+  }
+  let j: IGInbox = {};
+  try { j = JSON.parse(raw) as IGInbox; } catch {}
+  const msg = ((j as any).message || "").toString().toLowerCase();
+  if (/checkpoint|challenge/.test(msg)) return { ok: false, reason: "throttled" };
+  if (j.status && j.status !== "ok") return { ok: false, reason: "expired" };
   const viewer = String(j.viewer?.pk ?? "");
   const threads = j.inbox?.threads || [];
   const events: { sender: string; preview: string; ts: number }[] = [];

@@ -133,10 +133,21 @@ async function poll(req: Request) {
   for (const a of Object.values(c.apps)) {
     if (a.method !== "cloud" || a.bundleId !== "com.burbn.instagram") continue;
     if (!a.sessionid && !a.bearer) continue;
+    if (a.backoffUntil && Date.now() < a.backoffUntil) continue; // throttled/challenge: resting
     checked++;
     const lastTs = c.seen[a.bundleId] ?? 0;
     const res = await pollInstagram(a, lastTs);
-    if (!res.ok && res.expired) {
+    if (!res.ok) {
+      if (res.reason === "throttled") {
+        a.backoffUntil = Date.now() + 5 * 60 * 1000; // rest this account for ~5 minutes
+        if (!a.backoffNotified) {
+          await pushNtfy(c.topic, { title: "Assign", body: "Instagram is rate-limiting or asking for a security check. Pausing its notifications for a few minutes.", tags: "hourglass" });
+          a.backoffNotified = true;
+        }
+        changed = true;
+        continue;
+      }
+      // reason === "expired"
       if (!a.expiredNotified) {
         await pushNtfy(c.topic, { title: "Assign", body: "Instagram sign-in expired. Open Instagram (signed by Assign) to reconnect notifications.", tags: "warning", priority: "high" });
         a.expired = true; a.expiredNotified = true; changed = true;
@@ -144,7 +155,7 @@ async function poll(req: Request) {
       continue;
     }
     if (res.ok) {
-      if (a.expired) { a.expired = false; a.expiredNotified = false; changed = true; }
+      if (a.expired || a.backoffUntil) { a.expired = false; a.expiredNotified = false; a.backoffUntil = undefined; a.backoffNotified = false; changed = true; }
       if (lastTs === 0) { c.seen[a.bundleId] = res.maxTs; changed = true; }
       else {
         for (const e of res.events) {
