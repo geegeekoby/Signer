@@ -20,6 +20,8 @@ struct DevDevice: Hashable, Identifiable {
 	var id: String { udid.lowercased() }
 }
 struct DevAppID { let appIDID: String; let identifier: String }
+/// What listAppIds.action says about a free team's App ID allowance.
+struct DevAppIDQuota { let limit: Int; let available: Int?; let expirations: [Date] }
 
 final class DeveloperServicesClient {
 	let adsid: String
@@ -106,6 +108,20 @@ final class DeveloperServicesClient {
 			throw AppleIDError.parse("certRequest")
 		}
 		return serial
+	}
+
+	/// Reads the App ID allowance from ios/listAppIds.action. The response carries top-level `maxQuantity` and
+	/// `availableQuantity`, and each App ID on a free team has an `expirationDate` (its creation + 7 days).
+	func appIDQuota(teamID: String) async throws -> DevAppIDQuota {
+		let res = try await send("ios/listAppIds.action", ["teamId": teamID])
+		let now = Date()
+		let expirations = ((res["appIds"] as? [[String: Any]]) ?? [])
+			.compactMap { $0["expirationDate"] as? Date }
+			.filter { $0 > now }
+			.sorted()
+		let limit = (res["maxQuantity"] as? NSNumber)?.intValue ?? 10
+		let available = (res["availableQuantity"] as? NSNumber)?.intValue
+		return DevAppIDQuota(limit: limit > 0 ? limit : 10, available: available, expirations: expirations)
 	}
 
 	func ensureAppID(teamID: String, name: String, identifier: String) async throws -> DevAppID {
