@@ -98,37 +98,3 @@ final class NormalSignPlan {
 	}
 }
 
-extension AppleIDManager {
-	/// Applies the Sign screen choice to signing options.
-	/// Local / Cloud (or no choice): the usual free-team strip. Normal: keep the ticked extensions,
-	/// remove the unticked ones one by one.
-	func applyExtensionChoice(bundleId: String?, app: AppInfoPresentable, isFreeTeam: Bool, options: inout Options) -> Bool {
-		if let kept = NormalSignPlan.shared.normalKept(bundleId: bundleId) {
-			let keep = Set(kept.map { $0.relativePath })
-			let remove = AppExtensionScanner.extensions(in: app).map { $0.relativePath }.filter { !keep.contains($0) }
-			options.removeFiles = Array(Set(options.removeFiles + remove))
-			return true
-		}
-		if isFreeTeam {
-			options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
-		}
-		return false
-	}
-
-	/// Normal: register an App ID and fetch a profile for each kept extension, so each one is signed
-	/// with a profile that matches it.
-	func prepareExtensionProfiles(originalBundleID: String, signedBundleID: String, kept: [AppExtensionItem]) async throws {
-		guard !kept.isEmpty else { return }
-		let (dev, stored) = try await developerClient()
-		guard let teamID = stored.teamID else { throw AppleIDError.noTeam }
-		var profiles: [String: Data] = [:]
-		for item in kept {
-			guard let extID = item.bundleIdentifier else { continue }
-			let newID = extID.replacingOccurrences(of: originalBundleID, with: signedBundleID)
-			status = .localized("Preparing extension %@…", arguments: item.name)
-			let appID = try await dev.ensureAppID(teamID: teamID, name: item.name, identifier: newID)
-			profiles[newID] = try await dev.downloadProfile(teamID: teamID, appIDID: appID.appIDID)
-			NormalSignPlan.shared.extensionProfiles[newID] = profiles[newID]
-		}
-	}
-}
