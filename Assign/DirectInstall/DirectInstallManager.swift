@@ -276,8 +276,9 @@ final class DirectInstallManager: ObservableObject {
 		options.mergeEntitlements = false
 		options.appEntitlementsFile = nil
 		options.post_installAppAfterSigned = false
-		if identity.isFreeTeam {
-			options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
+		let normal = appleID.applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
+		if normal, !isAssign, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
+			try await appleID.prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept)
 		}
 		NotificationsManager.shared.prepareSign(method: isAssign ? "off" : notifyMethod, bundleId: original)
 		appleID.status = .localized("Signing…")

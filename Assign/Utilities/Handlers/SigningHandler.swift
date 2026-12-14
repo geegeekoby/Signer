@@ -7,6 +7,7 @@
 
 import Foundation
 import ZsignC
+import Zsign
 import UIKit
 import OSLog
 
@@ -128,6 +129,10 @@ final class SigningHandler: NSObject {
 			if handler.hadError == nil, !_options.removeProvisioning,
 			   !_fileManager.fileExists(atPath: movedAppPath.appendingPathComponent("embedded.mobileprovision").path) {
 				throw SigningFileHandlerError.missingProvisioningProfile
+			}
+			// Normal: give each kept extension its own profile and sign it again with that profile.
+			if handler.hadError == nil, let cert = appCertificate, !NormalSignPlan.shared.extensionProfiles.isEmpty {
+				try _signKeptExtensions(in: movedAppPath, certificate: cert)
 			}
 //		} else if _options.signingOption == .adhoc {
 //			try await handler.adhocSign()
@@ -398,6 +403,29 @@ extension SigningHandler {
 		}
 	}
 	
+	private func _signKeptExtensions(in app: URL, certificate: CertificatePair) throws {
+		let profiles = NormalSignPlan.shared.extensionProfiles
+		NormalSignPlan.shared.extensionProfiles = [:]
+		let keyPath = Storage.shared.getFile(.certificate, from: certificate)?.path ?? ""
+		for (folder, ext) in AppExtensionScanner.folders {
+			let folderURL = app.appendingPathComponent(folder)
+			guard let names = try? _fileManager.contentsOfDirectory(atPath: folderURL.path) else { continue }
+			for n in names where (n as NSString).pathExtension == ext {
+				let bundle = folderURL.appendingPathComponent(n)
+				guard let id = (NSDictionary(contentsOf: bundle.appendingPathComponent("Info.plist")) as? [String: Any])?["CFBundleIdentifier"] as? String,
+					  let profile = profiles[id] else { continue }
+				let tmp = _fileManager.temporaryDirectory.appendingPathComponent("AssignExt_\(UUID().uuidString).mobileprovision")
+				try profile.write(to: tmp)
+				defer { try? _fileManager.removeItem(at: tmp) }
+				var ok = false
+				_ = Zsign.sign(appPath: bundle.relativePath, provisionPath: tmp.path, p12Path: keyPath, p12Password: certificate.password ?? "", removeProvision: true, completion: { ok = $0 })
+				if !ok || !_fileManager.fileExists(atPath: bundle.appendingPathComponent("embedded.mobileprovision").path) {
+					throw SigningFileHandlerError.signFailed
+				}
+			}
+		}
+	}
+
 	private func _removeFiles(for app: URL, from appendingComponent: [String]) async throws {
 		let filesToRemove = appendingComponent.map {
 			app.appendingPathComponent($0)

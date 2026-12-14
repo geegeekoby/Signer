@@ -32,15 +32,10 @@ struct InstallPreviewView: View {
 				Text(String.localized("Off")).tag("off")
 				Text(String.localized("Local")).tag("local")
 				Text(String.localized("Cloud")).tag("cloud")
+					.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
 			}
 			.pickerStyle(.segmented)
-			if _notifyMethod == "cloud" && !NotificationsManager.shared.isPaired {
-				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
-					.font(.footnote).foregroundStyle(.secondary)
-			} else if _notifyMethod == "cloud" {
-				Text(String.localized("Cloud works if this app was signed with Cloud (it contains Assign's notifier). Assign remembers this choice for next time."))
-					.font(.footnote).foregroundStyle(.secondary)
-			}
+			NotifyMethodExplainer(method: _notifyMethod, bundleID: app.identifier)
 			Button(String.localized("Continue")) {
 				AssignHaptics.tap()
 				_awaitingNotifyChoice = false
@@ -154,6 +149,7 @@ struct InstallPreviewView: View {
 		.onAppear {
 			guard !isSharing else { _install(); return }
 			_notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier)
+			NormalSignPlan.shared.clear(bundleId: app.identifier)
 			_awaitingNotifyChoice = true
 		}
 		

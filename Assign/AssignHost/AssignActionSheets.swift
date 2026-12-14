@@ -34,7 +34,9 @@ struct AppleIDSignSheet: View {
 						Text(String.localized("Off")).tag("off")
 						Text(String.localized("Local")).tag("local")
 						Text(String.localized("Cloud")).tag("cloud")
+							.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
 					}
+					NotifyMethodExplainer(method: method, bundleID: app.identifier)
 					LabeledContent(String.localized("Bundle ID"), value: app.identifier ?? "")
 				}
 				if manager.signedInAppleID == nil {
@@ -72,6 +74,7 @@ struct AppleIDSignSheet: View {
 				DirectInstallSheet(job: job)
 			}
 			.navigationTitle(String.localized("Apple ID Signing"))
+			.onAppear { NormalSignPlan.shared.clear(bundleId: app.identifier) }
 			.toolbar {
 				ToolbarItem(placement: .cancellationAction) {
 					Button(String.localized("Close")) { dismiss() }
@@ -117,7 +120,9 @@ struct RunInAssignSheet: View {
 						Text(String.localized("Off")).tag("off")
 						Text(String.localized("Local")).tag("local")
 						Text(String.localized("Cloud")).tag("cloud")
+							.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
 					}
+					NotifyMethodExplainer(method: method, bundleID: app.identifier)
 				} footer: {
 					Text(String.localized("Runs the app inside Assign instead of installing it, so it doesn't use one of your Apple ID's app slots or App IDs. Assign restarts into the app; open Assign again to come back. Some apps (extensions, push, iCloud, app groups) won't fully work."))
 				}
