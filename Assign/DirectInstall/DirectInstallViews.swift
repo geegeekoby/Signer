@@ -24,6 +24,8 @@ struct DirectInstallJob: Identifiable {
 	let kind: Kind
 	let app: AppInfoPresentable?
 	var title: String
+	/// Notification method chosen for a Sign & Install (off/local/cloud).
+	var notifyMethod: String = "off"
 }
 
 // MARK: - Setup overview (Settings › On-device install)
@@ -370,7 +372,7 @@ struct DirectInstallSheet: View {
 					try await manager.install(app, viewModel: viewModel)
 				case .appleID:
 					guard let app = job.app else { return }
-					try await manager.signWithAppleIDAndInstall(app, viewModel: viewModel)
+					try await manager.signWithAppleIDAndInstall(app, viewModel: viewModel, notifyMethod: job.notifyMethod)
 				case .refresh(let record):
 					try await manager.refresh(record, viewModel: viewModel)
 				case .refreshAssign:

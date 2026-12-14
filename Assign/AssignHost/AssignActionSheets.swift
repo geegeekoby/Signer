@@ -52,7 +52,7 @@ struct AppleIDSignSheet: View {
 						}
 						.disabled(working)
 						Button {
-							directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+							directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: method)
 						} label: {
 							Label(String.localized("Sign & install on this iPhone"), systemImage: "iphone.and.arrow.forward")
 						}
@@ -89,8 +89,8 @@ struct AppleIDSignSheet: View {
 			if let error {
 				errorText = error.localizedDescription
 			} else {
-				if chosen != "off", let bid = app.identifier {
-					Task { await NotificationsManager.shared.register(id: bid, bundleId: bid, name: app.name ?? bid, method: chosen) }
+				if chosen != "off" {
+					NotificationsManager.shared.recordSigned(bundleId: app.identifier, name: app.name ?? (app.identifier ?? "App"), method: chosen)
 				}
 				dismiss()
 			}

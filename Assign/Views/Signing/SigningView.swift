@@ -34,6 +34,9 @@ struct SigningView: View {
 	/// handed to a presenter that only the Library tab observes, so from anywhere else
 	/// (or while this cover was still animating away) the sheet never appeared.
 	@State private var _directJob: DirectInstallJob?
+	@ObservedObject private var _notify = NotificationsManager.shared
+	@State private var _notifyMethod = "off"
+	@State private var _notifyTouched = false
 
 	private enum _Method: Hashable { case appleID, certificate }
 	private enum _Target: Hashable { case thisDevice, anotherDevice }
@@ -80,6 +83,7 @@ struct SigningView: View {
 			Form {
 				_signWith()
 				_targetSection()
+				if _method == .appleID && _target == .thisDevice { _notificationsSection() }
 				if let _errorText {
 					Section {
 						AssignIssueCard(issue: AssignIssue(raw: _errorText)) {
@@ -318,6 +322,35 @@ extension SigningView {
 	}
 
 	@ViewBuilder
+	private func _notificationsSection() -> some View {
+		Section {
+			Picker(selection: Binding(get: { _notifyMethod }, set: { _notifyMethod = $0; _notifyTouched = true })) {
+				Text(String.localized("Off")).tag("off")
+				Text(String.localized("Local")).tag("local")
+				Text(String.localized("Cloud")).tag("cloud")
+			} label: {
+				Label(String.localized("Notifications"), systemImage: "bell.badge")
+			}
+			.pickerStyle(.menu)
+		} header: {
+			Text(String.localized("Notifications"))
+		} footer: {
+			if _notifyMethod == "cloud" && !_notify.isPaired {
+				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications, otherwise Cloud notifications can't be delivered."))
+			} else if _notifyMethod == "cloud" {
+				Text(String.localized("Cloud adds a small notifier to the app and pushes new activity to your lock screen through ntfy, even when the app is closed (Instagram first)."))
+			} else if _notifyMethod == "local" {
+				Text(String.localized("Local shows on-device notifications while the app runs."))
+			} else {
+				Text(String.localized("Choose how this app notifies you after it's installed."))
+			}
+		}
+		.onAppear {
+			if !_notifyTouched { _notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier) }
+		}
+	}
+
+	@ViewBuilder
 	private func _targetSection() -> some View {
 		Section {
 			Picker(selection: $_target.animation(AssignTheme.spring)) {
@@ -404,14 +437,18 @@ extension SigningView {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {
 				AssignHaptics.tap()
-				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App")
+				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: _notifyMethod)
 			} else {
 				_isSigning = true
-				_appleID.signAndInstall(app) { error in
+				let chosen = _notifyMethod
+				_appleID.signAndInstall(app, method: chosen) { error in
 					_isSigning = false
 					if let error {
 						_errorText = error.localizedDescription
 					} else {
+						if chosen != "off" {
+							NotificationsManager.shared.recordSigned(bundleId: app.identifier, name: app.name ?? (app.identifier ?? "App"), method: chosen)
+						}
 						AssignHaptics.success()
 						dismiss()
 					}

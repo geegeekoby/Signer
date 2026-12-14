@@ -9,6 +9,14 @@
 import Foundation
 import UserNotifications
 
+/// An app signed & installed by Assign, with the notification method chosen for it.
+struct SignedNotifyApp: Codable, Identifiable, Equatable {
+	var id: String { bundleId }
+	var bundleId: String
+	var name: String
+	var method: String
+}
+
 @MainActor
 final class NotificationsManager: ObservableObject {
 	static let shared = NotificationsManager()
@@ -22,6 +30,9 @@ final class NotificationsManager: ObservableObject {
 
 	@Published private(set) var isPaired: Bool = false
 	@Published private(set) var topic: String = ""
+	/// Sign & Install apps (not Run in Assign) that were registered with a notification method.
+	@Published private(set) var signedApps: [SignedNotifyApp] = []
+	private let signedKey = "Assign.notify.signedApps"
 
 	var base: String { d.string(forKey: baseKey) ?? Self.defaultBase }
 	var token: String? { d.string(forKey: tokenKey) }
@@ -31,6 +42,46 @@ final class NotificationsManager: ObservableObject {
 	private init() {
 		isPaired = token != nil
 		topic = d.string(forKey: topicKey) ?? ""
+		if let data = d.data(forKey: signedKey), let list = try? JSONDecoder().decode([SignedNotifyApp].self, from: data) {
+			signedApps = list
+		}
+	}
+
+	/// Default choice for the Notifications picker: Cloud for Instagram when Assign is paired with Assign Web, otherwise Off.
+	static func defaultMethod(bundleId: String?) -> String {
+		let paired = NotificationsManager.shared.isPaired
+		if paired, let b = bundleId, b.hasPrefix("com.burbn.instagram") { return "cloud" }
+		return "off"
+	}
+
+	/// Called before signing: Cloud bundles the compiled notifier dylib with this app's Assign Web details.
+	func prepareSign(method: String, bundleId: String?) {
+		if method == "cloud", let token, let bundleId {
+			d.set(["base": base, "token": token, "bundleId": bundleId], forKey: "Assign.notify.pendingSign")
+		} else {
+			d.removeObject(forKey: "Assign.notify.pendingSign")
+		}
+	}
+
+	/// Called after a successful Sign & Install: remembers the choice and registers the app with Assign Web.
+	func recordSigned(bundleId: String?, name: String, method: String) {
+		guard let bundleId else { return }
+		signedApps.removeAll { $0.bundleId == bundleId }
+		if method != "off" { signedApps.append(SignedNotifyApp(bundleId: bundleId, name: name, method: method)) }
+		_saveSigned()
+		if method != "off" { Task { await register(id: bundleId, bundleId: bundleId, name: name, method: method) } }
+	}
+
+	func setSignedMethod(_ app: SignedNotifyApp, method: String) {
+		guard let i = signedApps.firstIndex(where: { $0.bundleId == app.bundleId }) else { return }
+		signedApps[i].method = method
+		_saveSigned()
+		let a = signedApps[i]
+		Task { await register(id: a.bundleId, bundleId: a.bundleId, name: a.name, method: method) }
+	}
+
+	private func _saveSigned() {
+		if let data = try? JSONEncoder().encode(signedApps) { d.set(data, forKey: signedKey) }
 	}
 
 	func setBase(_ s: String) { if !s.isEmpty { d.set(s, forKey: baseKey) } }
