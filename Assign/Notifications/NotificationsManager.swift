@@ -73,6 +73,27 @@ final class NotificationsManager: ObservableObject {
 		_ = try? await URLSession.shared.data(for: req)
 	}
 
+	/// Asks Assign Web to push a test notification to the paired ntfy topic. Returns a message to show.
+	func sendServerTest() async -> String {
+		guard let tok = token else { return String.localized("Not connected to Assign Web.") }
+		guard let url = URL(string: base + "/api/notify?op=test") else { return "Bad server address." }
+		var req = URLRequest(url: url)
+		req.httpMethod = "POST"
+		req.setValue("application/json", forHTTPHeaderField: "content-type")
+		req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+		req.httpBody = Data("{}".utf8)
+		do {
+			let (data, resp) = try await URLSession.shared.data(for: req)
+			let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+			let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+			if code == 200, (obj?["ok"] as? Bool) == true { return String.localized("Sent. Check ntfy on your iPhone.") }
+			if let e = obj?["error"] as? String { return e }
+			return String.localized("ntfy did not accept it (HTTP \(code)). Try again.")
+		} catch {
+			return String.localized("Couldn't reach Assign Web: ") + error.localizedDescription
+		}
+	}
+
 	/// URL of the Assign Web page that offers "Add to Home Screen" for a Run in Assign app.
 	func homeScreenURL(id: String, name: String) -> URL? {
 		var c = URLComponents(string: base + "/clip.html")

@@ -11,6 +11,7 @@ struct NotificationsView: View {
 	@ObservedObject private var apps = AssignAppsManager.shared
 	@State private var code = ""
 	@State private var err: String?
+	@State private var testMsg: String?
 
 	var body: some View {
 		Form {
@@ -39,8 +40,11 @@ struct NotificationsView: View {
 						}
 					}
 					Button(String.localized("Send test notification")) {
-						notify.showLocal(appName: "Assign", body: String.localized("Test notification from Assign."))
+						testMsg = String.localized("Sending\u{2026}")
+						Task { testMsg = await notify.sendServerTest() }
 					}
+					.disabled(testMsg == String.localized("Sending\u{2026}"))
+					if let testMsg { Text(testMsg).font(.footnote).foregroundStyle(.secondary) }
 					Button(String.localized("Disconnect"), role: .destructive) { notify.unpair() }
 				} else {
 					TextField(String.localized("Pairing code"), text: $code)
