@@ -153,15 +153,8 @@ struct InstallPreviewView: View {
 		}
 		.onAppear {
 			guard !isSharing else { _install(); return }
-			if let last = NotificationsManager.lastChoice(bundleId: app.identifier) {
-				_notifyMethod = last
-				_notifyConfirmed = true
-				_applyNotifyChoice()
-				_install()
-			} else {
-				_notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier)
-				_awaitingNotifyChoice = true
-			}
+			_notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier)
+			_awaitingNotifyChoice = true
 		}
 		
 		#if !targetEnvironment(macCatalyst)

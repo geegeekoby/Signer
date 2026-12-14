@@ -83,7 +83,6 @@ struct SigningView: View {
 			Form {
 				_signWith()
 				_targetSection()
-				if _method == .appleID && _target == .thisDevice { _notificationsSection() }
 				if let _errorText {
 					Section {
 						AssignIssueCard(issue: AssignIssue(raw: _errorText)) {
@@ -239,6 +238,7 @@ extension SigningView {
 					bindingValue: $_temporaryOptions.appName
 				)
 			}
+			if _method == .appleID && _target == .thisDevice { _notificationsRow() }
 			_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
 				SigningPropertiesView(
 					title: .localized("Identifier"),
@@ -322,9 +322,10 @@ extension SigningView {
 	}
 
 	@ViewBuilder
-	private func _notificationsSection() -> some View {
-		Section {
-			Picker(selection: Binding(get: { _notifyMethod }, set: { _notifyMethod = $0; _notifyTouched = true })) {
+	@ViewBuilder
+	private func _notificationsRow() -> some View {
+		VStack(alignment: .leading, spacing: 4) {
+			Picker(selection: Binding(get: { _notifyMethod }, set: { _notifyMethod = $0; _notifyTouched = true; NotificationsManager.rememberChoice(bundleId: app.identifier, method: $0) })) {
 				Text(String.localized("Off")).tag("off")
 				Text(String.localized("Local")).tag("local")
 				Text(String.localized("Cloud")).tag("cloud")
@@ -332,17 +333,9 @@ extension SigningView {
 				Label(String.localized("Notifications"), systemImage: "bell.badge")
 			}
 			.pickerStyle(.menu)
-		} header: {
-			Text(String.localized("Notifications"))
-		} footer: {
 			if _notifyMethod == "cloud" && !_notify.isPaired {
-				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications, otherwise Cloud notifications can't be delivered."))
-			} else if _notifyMethod == "cloud" {
-				Text(String.localized("Cloud adds a small notifier to the app and pushes new activity to your lock screen through ntfy, even when the app is closed (Instagram first)."))
-			} else if _notifyMethod == "local" {
-				Text(String.localized("Local shows on-device notifications while the app runs."))
-			} else {
-				Text(String.localized("Choose how this app notifies you after it's installed."))
+				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
+					.font(.footnote).foregroundStyle(.secondary)
 			}
 		}
 		.onAppear {
