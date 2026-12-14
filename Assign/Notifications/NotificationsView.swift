@@ -53,6 +53,12 @@ struct NotificationsView: View {
 							Text(app.bundleIdentifier).font(.caption).foregroundStyle(.secondary)
 						}
 						Spacer()
+						Button {
+							if let u = notify.homeScreenURL(id: app.id, name: app.name) { UIApplication.shared.open(u) }
+						} label: {
+							Image(systemName: "square.and.arrow.up")
+						}
+						.buttonStyle(.borderless)
 						Picker("", selection: Binding(
 							get: { app.notify ?? "off" },
 							set: { apps.setNotify(app, method: $0) }

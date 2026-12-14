@@ -84,7 +84,7 @@ struct AppleIDSignSheet: View {
 		working = true
 		errorText = nil
 		let chosen = method
-		manager.signAndInstall(app) { error in
+		manager.signAndInstall(app, method: chosen) { error in
 			working = false
 			if let error {
 				errorText = error.localizedDescription
@@ -223,6 +223,9 @@ struct AssignAppsView: View {
 					}
 					.swipeActions {
 						Button(String.localized("Delete"), role: .destructive) { manager.remove(app) }
+						Button(String.localized("Home Screen")) {
+							if let u = NotificationsManager.shared.homeScreenURL(id: app.id, name: app.name) { UIApplication.shared.open(u) }
+						}
 					}
 				}
 			} footer: {

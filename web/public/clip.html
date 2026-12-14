@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="/icon-512.png" id="ati">
+<title>Open in Assign</title>
+<style>body{margin:0;font:17px/1.4 -apple-system,system-ui,sans-serif;background:#000;color:#f2f2f7;padding:40px 22px;text-align:center}
+h1{font-size:24px}.b{display:inline-block;margin:18px 0;padding:14px 22px;border-radius:14px;background:#0a84ff;color:#fff;text-decoration:none;font-weight:600}
+.mut{color:#98989f;font-size:15px}ol{text-align:left;max-width:360px;margin:16px auto;color:#c7c7cc}</style></head>
+<body>
+<h1 id="title">Open in Assign</h1>
+<a class="b" id="open" href="#">Open now</a>
+<p class="mut">To put this on your Home Screen, tap the <b>Share</b> button below, then <b>Add to Home Screen</b>. The icon will open this app in Assign.</p>
+<ol><li>Tap <b>Share</b> (the square with an arrow).</li><li>Choose <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>. Then open it from your Home Screen.</li></ol>
+<script>
+var q=new URLSearchParams(location.search);
+var id=q.get("id")||"";
+var name=q.get("name")||"App";
+var icon=q.get("icon");
+document.title=name;
+document.getElementById("title").textContent=name;
+var m=document.querySelector('meta[name="apple-mobile-web-app-title"]');
+if(!m){m=document.createElement("meta");m.name="apple-mobile-web-app-title";document.head.appendChild(m);}
+m.content=name;
+if(icon){document.getElementById("ati").href=icon;}
+var deep="assign://run?id="+encodeURIComponent(id);
+var o=document.getElementById("open");o.href=deep;
+// If opened from the Home Screen clip (standalone), jump straight into the app.
+if(window.navigator.standalone){location.href=deep;}
+</script>
+</body></html>
