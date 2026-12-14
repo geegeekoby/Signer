@@ -18,9 +18,24 @@ struct NotificationsView: View {
 				if notify.isPaired {
 					Label(String.localized("Connected to Assign Web"), systemImage: "checkmark.circle.fill")
 						.foregroundStyle(.green)
-					if let u = notify.ntfyTopicURL {
+					if let u = notify.ntfyWebURL {
 						Button { UIApplication.shared.open(u) } label: {
 							Label(String.localized("Subscribe in ntfy"), systemImage: "bell.badge")
+						}
+					}
+					if !notify.topic.isEmpty {
+						HStack {
+							VStack(alignment: .leading, spacing: 2) {
+								Text(String.localized("Your ntfy topic")).font(.caption).foregroundStyle(.secondary)
+								Text(notify.topic).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+							}
+							Spacer()
+							Button(String.localized("Copy Topic")) { UIPasteboard.general.string = notify.topic }
+								.buttonStyle(.borderless)
+						}
+						if let d = notify.ntfyTopicURL {
+							Button(String.localized("Try ntfy:// deep link")) { UIApplication.shared.open(d) }
+								.font(.footnote)
 						}
 					}
 					Button(String.localized("Send test notification")) {
@@ -38,7 +53,7 @@ struct NotificationsView: View {
 			} header: {
 				Text(String.localized("Assign Web"))
 			} footer: {
-				Text(String.localized("Open Assign Web on this iPhone, unlock it, open the Notifications card and tap \"Show pairing code\", then enter it here. Install the free ntfy app and subscribe for Cloud notifications."))
+				Text(String.localized("Open Assign Web on this iPhone, unlock it, open the Notifications card and tap \"Show pairing code\", then enter it here. Install the free ntfy app, then tap Copy Topic, open ntfy, tap + and paste the topic to subscribe."))
 			}
 
 			Section {

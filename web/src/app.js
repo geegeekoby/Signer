@@ -33,7 +33,7 @@ $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/ap
 async function loadNotif() {
   let d; try { d = await api('/api/notify'); } catch (e) { return; }
   const sub = $('notifSub'), subw = $('notifSubWeb');
-  if (sub) sub.href = d.ntfyDeepLink; if (subw) subw.href = d.ntfyUrl;
+  if (sub) sub.href = d.ntfyUrl; if (subw) subw.href = d.ntfyUrl;
   if ($('notifTopic')) $('notifTopic').textContent = d.topic;
   const anyCloud = (d.apps || []).some(function(a){ return a.method === 'cloud'; });
   $('notifNtfy').classList.toggle('hide', !anyCloud);
