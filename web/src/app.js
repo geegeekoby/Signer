@@ -15,16 +15,15 @@ let S = {}, meta = null, pending2fa = false;
 
 async function refresh() {
   S = await api("/api/session");
-  $("gate").classList.toggle("hide", S.owner); $("app").classList.toggle("hide", !S.owner);
+  $("gate").classList.toggle("hide", S.owner); $("app").classList.toggle("hide", !S.owner); $("out").classList.toggle("hide", !S.owner);
   if (!S.owner) return;
   if (!$("udidlink").dataset.t) api("/api/udid?token=1").then((x) => { $("udidlink").href = "/api/udid?t=" + encodeURIComponent(x.token); $("udidlink").dataset.t = "1"; }).catch(() => {});
   $("dev").textContent = S.device ? "Registered: " + (S.device.product || "iPhone") + ", UDID ending " + String(S.device.udid).slice(-6) + " (UDID " + S.device.udid + ")" : "Not registered yet. Every reload starts fresh: tap the button below to register this iPhone.";
   $("s1").classList.toggle("done", !!S.device);
-  $("s3").classList.toggle("done", !!(S.device && S.apple));
   $("ai").textContent = S.apple ? "Signed in as " + S.apple.appleID + " · " + S.apple.team + (S.apple.free ? " (free account: 7-day apps)" : "") : "";
   $("s2").classList.toggle("done", !!S.apple); $("af").classList.toggle("hide", !!S.apple); $("lo").classList.toggle("hide", !S.apple);
   if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: the GITHUB_DISPATCH_TOKEN environment variable is missing from the Production environment of the signer-web project in Vercel. Add it there, then redeploy.";
-  $("sb").disabled = !(S.device && S.apple && (meta || $("tst").checked));
+  $("sb").disabled = !(S.device && S.apple && meta);
   loadNotif();
 }
 $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; if (new URLSearchParams(location.search).get("udid")) { history.replaceState(null, "", "/"); }
@@ -34,36 +33,50 @@ $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/ap
 // --- Notifications (apps registered from Assign installs) ---
 async function loadNotif() {
   let d; try { d = await api('/api/notify'); } catch (e) { if ($('notifErr')) $('notifErr').textContent = "Couldn't load notifications: " + e.message; return; }
-  const sub = $('notifSub'), subw = $('notifSubWeb');
-  if (sub) sub.href = d.ntfyUrl; if (subw) subw.href = d.ntfyUrl;
+  const sub = $('notifSub');
+  if (sub) sub.href = d.ntfyUrl;
   if ($('notifTopic')) $('notifTopic').textContent = d.topic;
-  const anyCloud = (d.apps || []).some(function(a){ return a.method === 'cloud'; });
   const L = $('notifList'); L.innerHTML = '';
-  if (!d.apps || !d.apps.length) { L.textContent = 'No apps yet. Sign & install an app in Assign, then it shows up here.'; return; }
+  if (!d.apps || !d.apps.length) { L.innerHTML = '<div class="mut">No apps yet. Connect the Assign app above, then sign an app with Local or Cloud in Assign and it shows up here.</div>'; return; }
+  const label = { cloud: 'Cloud', local: 'Local', normal: 'Normal' };
   for (const a of d.apps) {
-    const row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;padding-bottom:10px;border-bottom:1px solid #8882';
-    const name = document.createElement('div'); name.style.cssText = 'flex:1;min-width:120px;color:var(--fg)';
-    name.innerHTML = '<b>' + escapeHtml(a.name) + '</b><div class="mut">' + escapeHtml(a.bundleId) + (a.expired ? ' · session expired' : '') + '</div>';
-    row.append(name);
-    const seg = document.createElement('div'); seg.style.cssText = 'display:flex;gap:4px';
-    const methods = a.cloudSupported ? ['off','local','cloud'] : ['off','local'];
-    for (const m of methods) {
-      const b = document.createElement('button'); b.textContent = m.charAt(0).toUpperCase() + m.slice(1);
-      b.className = a.method === m ? '' : 'sec';
-      b.style.cssText = 'width:auto;margin:0;padding:8px 12px;font-size:14px';
-      b.onclick = async function(){ $('notifErr').textContent=''; try { await api('/api/notify',{method:'POST',body:JSON.stringify({action:'setMethod',bundleId:a.bundleId,method:m})}); loadNotif(); } catch(e){ $('notifErr').textContent = e.message; } };
-      seg.append(b);
-    }
-    row.append(seg);
-    if (!a.cloudSupported) { const note = document.createElement('div'); note.className='mut'; note.style.width='100%'; note.textContent='Cloud watching isn\'t available for this app yet (Instagram is supported first).'; row.append(note); }
-    L.append(row);
+    const m = label[a.method] ? a.method : 'normal';
+    const row = document.createElement('div'); row.className = 'app';
+    let state = '', warn = false;
+    if (m === 'cloud') {
+      if (!a.cloudSupported) { state = 'Cloud only works with Instagram. Sign this app again with Local or Normal.'; warn = true; }
+      else if (a.paused) state = 'Paused.';
+      else if (a.expired) { state = 'Instagram sign-in expired. Open Instagram (signed by Assign) once to reconnect.'; warn = true; }
+      else if (!a.hasSession) { state = 'Waiting: open Instagram (signed by Assign) once so Assign Web can start checking.'; warn = true; }
+      else state = 'Checked about once a minute. Alerts arrive through ntfy.';
+    } else if (m === 'local') state = 'On-device notifications from Assign.';
+    else state = 'No Assign notifications. The app uses its own.';
+    row.innerHTML = '<div class="nm"><b>' + escapeHtml(a.name) + '</b><div class="bid">' + escapeHtml(a.bundleId) + '</div><span class="badge ' + m + '">' + label[m] + '</span><div class="state' + (warn ? ' warn' : '') + '">' + escapeHtml(state) + '</div></div>';
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const act = function (text, body, cls) { const b = document.createElement('button'); b.textContent = text; b.className = 'small ' + (cls || 'sec');
+      b.onclick = async function () { $('notifErr').textContent = ''; b.disabled = true; try { await api('/api/notify', { method: 'POST', body: JSON.stringify(body) }); loadNotif(); } catch (e) { $('notifErr').textContent = e.message; b.disabled = false; } }; acts.append(b); };
+    if (m === 'cloud' && a.cloudSupported) act(a.paused ? 'Resume' : 'Pause', { action: a.paused ? 'resume' : 'pause', bundleId: a.bundleId });
+    act('Remove', { action: 'remove', bundleId: a.bundleId });
+    row.append(acts); L.append(row);
   }
 }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
 (function(){ const t = new URLSearchParams(location.search).get('ntfytest'); if (t && $('notifTe')) { $('notifTe').textContent = t === 'ok' ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; if ($('notifNtfy')) $('notifNtfy').scrollIntoView(); } })();
 if ($('notifCopy')) $('notifCopy').onclick = async function(){ const t = $('notifTopic').textContent; try { await navigator.clipboard.writeText(t); } catch(e){ const r=document.createRange(); r.selectNodeContents($('notifTopic')); const sl=getSelection(); sl.removeAllRanges(); sl.addRange(r); try{document.execCommand('copy');}catch(_){} } $('notifCopy').textContent='Copied'; setTimeout(function(){ $('notifCopy').textContent='Copy topic'; },1500); };
 if ($('notifTest')) $('notifTest').onclick = async function(ev){ ev.preventDefault(); $('notifTe').textContent='Sending\u2026'; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'test'})}); $('notifTe').textContent = r.ok ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; } catch(e){ $('notifTe').textContent = e.message; } };
-if ($('notifPairBtn')) $('notifPairBtn').onclick = async function(){ $('notifErr').textContent=''; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'pair'})}); $('notifPairCode').textContent = r.code; } catch(e){ $('notifErr').textContent = e.message; } };
+let pairTimer = 0;
+if ($('notifPairBtn')) $('notifPairBtn').onclick = async function(){
+  const btn = $('notifPairBtn'), out = $('notifPairCode'), exp = $('notifPairExp'); exp.textContent = ''; btn.disabled = true;
+  try {
+    const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'pair'})});
+    out.textContent = r.code.slice(0, 4) + ' ' + r.code.slice(4); out.classList.remove('hide'); btn.textContent = 'Show a new code';
+    const end = Date.now() + (r.expiresInSec || 600) * 1000; clearInterval(pairTimer);
+    const tick = function(){ const s = Math.max(0, Math.round((end - Date.now()) / 1000));
+      if (!s) { clearInterval(pairTimer); out.classList.add('hide'); exp.textContent = 'That code expired. Show a new one.'; return; }
+      exp.textContent = 'Works once, for ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' more. Spaces don\'t matter.'; };
+    tick(); pairTimer = setInterval(tick, 1000);
+  } catch(e){ exp.textContent = "Couldn't make a code: " + e.message; } finally { btn.disabled = false; }
+};
 
 refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; });
 $("out").onclick = async () => { await api("/api/session", { method: "DELETE" }); location.reload(); };
@@ -126,7 +139,6 @@ function parsePlist(u) {
       default: return null; } };
   return obj(top);
 }
-$("tst").onchange = () => { $("ipa").disabled = $("tst").checked; $("meta").textContent = $("tst").checked ? "Assign Test · com.geegeekoby.assigntest · tiny hello-world app" : ""; $("sb").textContent = $("tst").checked ? "Sign test app" : "Upload & sign"; refresh(); };
 $("ipa").onchange = async () => {
   meta = null; $("meta").textContent = ""; $("se").textContent = ""; const f = $("ipa").files[0]; if (!f) return refresh();
   try { const i = await readInfo(f); meta = { bundleId: i.CFBundleIdentifier, name: i.CFBundleDisplayName || i.CFBundleName || "App", version: i.CFBundleVersion || i.CFBundleShortVersionString || "1.0" };
@@ -137,14 +149,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isNet = (e) => e instanceof TypeError || /load failed|failed to fetch|network connection|networkerror/i.test(String(e && e.message));
 const post = (body) => api("/api/sign", { method: "POST", body: JSON.stringify(body) });
 $("sb").onclick = async () => {
-  const f = $("ipa").files[0]; $("se").textContent = ""; $("inst").classList.add("hide"); $("inst2").classList.add("hide"); $("dl").classList.add("hide"); $("hint").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
+  const f = $("ipa").files[0]; $("se").textContent = ""; $("dl").classList.add("hide"); $("hint").classList.add("hide"); $("sb").disabled = true; $("pr").classList.remove("hide");
   try {
-    const testApp = $("tst").checked; let b = { url: "" };
-    if (!testApp) { $("st").textContent = "Uploading…";
-      b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage }); }
+    $("st").textContent = "Uploading…";
+    const b = await upload("uploads/app.ipa", f, { access: "public", handleUploadUrl: "/api/upload", multipart: f.size > 50e6, onUploadProgress: (e) => $("pr").value = e.percentage });
     $("pr").classList.add("hide");
     let s, tries = 0;
-    for (;;) { try { s = await post(testApp ? { action: "start", testApp: true } : { action: "start", ipaUrl: b.url, ...meta }); break; } catch (e) { if (isNet(e) && ++tries < 4) { await sleep(1500); continue; } throw e; } }
+    for (;;) { try { s = await post({ action: "start", ipaUrl: b.url, ...meta }); break; } catch (e) { if (isNet(e) && ++tries < 4) { await sleep(1500); continue; } throw e; } }
     const id = s.id; let netFails = 0, soft = 0;
     // Apple work runs as short steps; if the connection drops, ask where the job got to and carry on.
     while (s.status === "preparing") {
@@ -165,11 +176,9 @@ $("sb").onclick = async () => {
       await sleep(4000);
       try { s = await api("/api/sign?id=" + id); gone = 0; } catch (e) { if (isNet(e) && ++gone < 8) continue; throw e; }
       if (s.status === "done") {
-        $("st").textContent = "Signed as " + s.bundleId + (s.deviceLabel ? " for " + s.deviceLabel : "") + ". Tap Install, then check your home screen. (If that isn't the iPhone you're holding, tap “Install device-ID profile” on this iPhone and sign again.)";
-        $("inst").href = s.installUrl; $("inst").classList.remove("hide");
-        if (s.altInstallUrl) { $("inst2").href = s.altInstallUrl; $("inst2").classList.remove("hide"); }
+        $("st").textContent = "Signed as " + s.bundleId + (s.deviceLabel ? " for " + s.deviceLabel : "") + ".";
         if (s.downloadUrl) { $("dl").href = s.downloadUrl; $("dl").classList.remove("hide"); }
-        $("hint").textContent = "If iOS says “Unable to Install”: apps signed with a free Apple ID often can't be installed over the air. Download the signed IPA and open it in an on-device installer instead. Then trust the developer in Settings › General › VPN & Device Management (turn Assign Shield off while you do, because it blocks the check), and turn on Settings › Privacy & Security › Developer Mode.";
+        $("hint").textContent = "Save it to Files, then open it in Assign (Library › Import) and install it from there. The file only works on the iPhone whose device-ID profile you installed above.";
         $("hint").classList.remove("hide"); return; }
       if (s.status === "failed") throw new Error((s.error || "Signing failed") + (s.runUrl ? " (run: " + s.runUrl + ")" : ""));
       $("st").textContent = s.status === "signing" ? "Signing…" : "Waiting for a GitHub runner…";

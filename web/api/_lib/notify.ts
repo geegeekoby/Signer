@@ -1,11 +1,13 @@
 // Part of Assign (GPL-3.0-or-later). Cloud notifier: apps registered from Assign installs, pushed via ntfy.
 // All state is a single AES-256-GCM sealed Blob (SIGNER_SECRET). Nothing secret is ever logged or returned.
-import { seal, open, randomId } from "./crypto.js";
-import { put, head, del } from "@vercel/blob";
+import { seal, open, randomId, signToken, verifyToken } from "./crypto.js";
+import { put, head, del, BlobNotFoundError } from "@vercel/blob";
 
 const KEY = "state/notify.bin";
 
-export type NotifyMethod = "off" | "local" | "cloud";
+// "normal" = no Assign notifications (the app keeps its own extensions). "off" is the old name for it.
+export type NotifyMethod = "off" | "normal" | "local" | "cloud";
+export const canonMethod = (m: unknown): "normal" | "local" | "cloud" => (m === "local" || m === "cloud" ? m : "normal");
 
 export type AppRecord = {
   bundleId: string;
@@ -27,25 +29,74 @@ export type AppRecord = {
 export type NotifyConfig = {
   topic: string;                                   // random ntfy topic (Cloud delivery)
   pair?: { code: string; exp: number };            // pending pairing code for the Assign app
-  devices: Record<string, { pairedAt: number }>;   // deviceToken -> info
+  devices: Record<string, { pairedAt: number }>;   // legacy random deviceToken -> info (new tokens are signed)
+  tokensRevokedAt?: number;                        // signed device tokens issued before this are refused
   apps: Record<string, AppRecord>;                 // bundleId -> record
   seen: Record<string, number>;                    // bundleId -> last notified item ts (microseconds)
 };
 
 function freshTopic(): string { return "assign-" + randomId(16); }
 
+// Only a missing blob means "start fresh". Any other failure throws: saving a fresh config over a
+// read error would wipe the topic, paired devices and app list.
 export async function loadCfg(): Promise<NotifyConfig> {
-  try {
-    const h = await head(KEY);
-    const r = await fetch(h.url + "?v=" + Math.random().toString(16).slice(2), { cache: "no-store", signal: AbortSignal.timeout(10000) });
-    if (r.ok) {
+  let url: string;
+  try { url = (await head(KEY)).url; }
+  catch (e) {
+    if (e instanceof BlobNotFoundError) return { topic: freshTopic(), devices: {}, apps: {}, seen: {} };
+    throw e;
+  }
+  let lastErr: unknown;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(url + "?v=" + Math.random().toString(16).slice(2), { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error("state read HTTP " + r.status);
       const c = open<NotifyConfig>(Buffer.from(await r.arrayBuffer()));
       if (!c.topic) c.topic = freshTopic();
       c.devices ||= {}; c.apps ||= {}; c.seen ||= {};
       return c;
-    }
-  } catch { /* fall through to a fresh config */ }
-  return { topic: freshTopic(), devices: {}, apps: {}, seen: {} };
+    } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 300)); }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Couldn't read notification settings");
+}
+
+// --- Pairing codes: each code is its own blob, so the minute-by-minute poller saving the main
+// config can never overwrite a pending code, and a fresh path is never served stale by the CDN.
+// No 0/O/1/I/L so a code can't be misread when typed into the app.
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const normaliseCode = (s: unknown) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+export function newPairCode(): string {
+  const b = Buffer.from(randomId(8), "hex");
+  let out = ""; for (let i = 0; i < 8; i++) out += CODE_ALPHABET[b[i] % CODE_ALPHABET.length];
+  return out;
+}
+const pairKey = (code: string) => "state/notify-pair-" + code + ".bin";
+export async function savePairCode(code: string, exp: number): Promise<void> {
+  await put(pairKey(code), seal({ code, exp }), { access: "public", addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60, contentType: "application/octet-stream" });
+}
+/** True (and the code is used up) when the code exists and hasn't expired. */
+export async function takePairCode(code: string): Promise<boolean> {
+  if (!/^[A-Z0-9]{4,16}$/.test(code)) return false;
+  let url: string;
+  try { url = (await head(pairKey(code))).url; } catch { return false; }
+  try {
+    const r = await fetch(url + "?v=" + Math.random().toString(16).slice(2), { cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return false;
+    const p = open<{ code: string; exp: number }>(Buffer.from(await r.arrayBuffer()));
+    try { await del(url); } catch {}
+    return p.code === code && p.exp > Date.now();
+  } catch { return false; }
+}
+
+// --- Device tokens are signed (HMAC with SIGNER_SECRET), so checking one needs no stored list that a
+// concurrent save could drop. Old random tokens in c.devices still work.
+export function newDeviceToken(): string { return signToken({ dev: 1, iat: Date.now(), r: randomId(8), exp: Date.now() + 10 * 365 * 86400e3 }); }
+export function isDevice(c: NotifyConfig, token: string): boolean {
+  if (!token) return false;
+  if (c.devices[token]) return true;
+  let v: { exp: number; dev?: number; iat?: number } | null = null;
+  try { v = verifyToken<{ exp: number; dev?: number; iat?: number }>(token.includes(".") ? token : null); } catch { v = null; }
+  return !!v && v.dev === 1 && (!c.tokensRevokedAt || (v.iat ?? 0) > c.tokensRevokedAt);
 }
 
 export async function saveCfg(c: NotifyConfig): Promise<void> {
@@ -80,7 +131,10 @@ export async function pushNtfy(topic: string, opts: { title: string; body: strin
 }
 
 // Apps whose account the Cloud poller knows how to watch. Local works for any app (on-device).
+// Free Apple IDs sign Instagram as com.burbn.instagram.<TEAMID>, so match the base ID and any suffix.
 export const CLOUD_SUPPORTED = new Set(["com.burbn.instagram"]);
+export const isCloudSupported = (bundleId: string | undefined | null) =>
+  !!bundleId && [...CLOUD_SUPPORTED].some(b => bundleId === b || bundleId.startsWith(b + "."));
 
 // --- Instagram direct inbox via the web private API (sessionid cookie). ---
 type IGItem = { timestamp?: string | number; item_type?: string; text?: string; user_id?: string | number };

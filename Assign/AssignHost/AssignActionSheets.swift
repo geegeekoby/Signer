@@ -31,7 +31,7 @@ struct AppleIDSignSheet: View {
 				Section {
 					LabeledContent(String.localized("App"), value: app.name ?? "")
 					Picker(String.localized("Notifications"), selection: $method) {
-						Text(String.localized("Off")).tag("off")
+						Text(String.localized("Normal")).tag("off")
 						Text(String.localized("Local")).tag("local")
 						Text(String.localized("Cloud")).tag("cloud")
 							.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
@@ -117,7 +117,7 @@ struct RunInAssignSheet: View {
 				Section {
 					LabeledContent(String.localized("App"), value: app.name ?? "")
 					Picker(String.localized("Notifications"), selection: $method) {
-						Text(String.localized("Off")).tag("off")
+						Text(String.localized("Normal")).tag("off")
 						Text(String.localized("Local")).tag("local")
 						Text(String.localized("Cloud")).tag("cloud")
 							.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
@@ -182,6 +182,7 @@ struct RunInAssignSheet: View {
 				apps.launch(hosted)
 			} catch {
 				errorText = error.localizedDescription
+				if AssignIssue(raw: errorText ?? "").fix == .resignAssign { apps.noteCertificateError() }
 				apps.status = nil
 			}
 			working = false
@@ -238,6 +239,13 @@ struct AssignAppsView: View {
 			}
 		}
 		.sheet(item: $directJob) { job in DirectInstallSheet(job: job) }
+		.onAppear {
+			// After Re-sign Assign, Assign comes back with a new profile; drop the old certificate error.
+			if let e = lastError, AssignIssue(raw: e).fix == .resignAssign {
+				if manager.certificateErrorIsStale { manager.clearLastError(); lastError = nil }
+				else if UserDefaults.standard.stringArray(forKey: "AssignHost.lastErrorHostSerials") == nil { manager.noteCertificateError() }
+			}
+		}
 		.navigationTitle(String.localized("Assign Apps"))
 	}
 }

@@ -36,7 +36,19 @@ final class AssignAppsManager: ObservableObject {
 	private var indexURL: URL { root.appendingPathComponent("apps.plist") }
 
 	var lastLaunchError: String? { UserDefaults.standard.string(forKey: "AssignHost.lastError") }
-	func clearLastError() { UserDefaults.standard.removeObject(forKey: "AssignHost.lastError") }
+	func clearLastError() { UserDefaults.standard.removeObject(forKey: "AssignHost.lastError"); UserDefaults.standard.removeObject(forKey: Self.errorSerialsKey) }
+
+	private static let errorSerialsKey = "AssignHost.lastErrorHostSerials"
+	/// Remembers which certificates Assign's own profile had when a certificate error was shown.
+	func noteCertificateError() {
+		UserDefaults.standard.set(AppleIDManager.hostProfileCertificateSerials(), forKey: Self.errorSerialsKey)
+	}
+	/// True once Assign has been re-signed since a certificate error (its profile's certificates changed),
+	/// so the old "Last launch failed" card can go instead of looking like Re-sign did nothing.
+	var certificateErrorIsStale: Bool {
+		guard let then = UserDefaults.standard.stringArray(forKey: Self.errorSerialsKey) else { return false }
+		return Set(then) != Set(AppleIDManager.hostProfileCertificateSerials())
+	}
 
 	private init() { load() }
 
@@ -61,7 +73,7 @@ final class AssignAppsManager: ObservableObject {
 			case .signFailed: return "Signing the app for Assign failed."
 			case .noBundleID: return "Assign has no bundle identifier."
 			case .encrypted: return "This IPA is encrypted (App Store copy). Apps that run inside Assign need a decrypted IPA."
-			case .hostCertificateMismatch: return "Assign was installed with a different certificate from the one this iPhone signs apps with (assign-host-certificate)."
+			case .hostCertificateMismatch: return "Assign itself is still signed with the computer installer's certificate, not the one this iPhone signs apps with, so iOS won't load apps inside it (assign-host-certificate)."
 			}
 		}
 	}

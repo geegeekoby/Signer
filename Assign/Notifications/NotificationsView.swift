@@ -57,7 +57,7 @@ struct NotificationsView: View {
 			} header: {
 				Text(String.localized("Assign Web"))
 			} footer: {
-				Text(String.localized("Open Assign Web on this iPhone, unlock it, open the Notifications card and tap \"Show pairing code\", then enter it here. Install the free ntfy app, then tap Copy Topic, open ntfy, tap + and paste the topic to subscribe."))
+				Text(String.localized("Only needed for Cloud. Open Assign Web, unlock it and tap \"Show pairing code\" under Connect the Assign app, then type the code here within 10 minutes. Then install the free ntfy app and tap Subscribe in ntfy."))
 			}
 
 			Section {
@@ -83,7 +83,7 @@ struct NotificationsView: View {
 							get: { app.notify ?? "off" },
 							set: { apps.setNotify(app, method: $0) }
 						)) {
-							Text(String.localized("Off")).tag("off")
+							Text(String.localized("Normal")).tag("off")
 							Text(String.localized("Local")).tag("local")
 							Text(String.localized("Cloud")).tag("cloud")
 								.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.bundleIdentifier))
@@ -101,7 +101,7 @@ struct NotificationsView: View {
 			}
 			Section {
 				if notify.signedApps.isEmpty {
-					Text(String.localized("No Sign & Install apps registered yet. Pick Local or Cloud under Notifications on the Sign screen."))
+					Text(String.localized("No apps yet. Apps you sign with the Local or Cloud card show up here."))
 						.foregroundStyle(.secondary)
 				}
 				ForEach(notify.signedApps) { app in
@@ -112,17 +112,9 @@ struct NotificationsView: View {
 							Text(app.bundleId).font(.caption).foregroundStyle(.secondary)
 						}
 						Spacer()
-						Picker("", selection: Binding(
-							get: { app.method },
-							set: { notify.setSignedMethod(app, method: $0) }
-						)) {
-							Text(String.localized("Off")).tag("off")
-							Text(String.localized("Local")).tag("local")
-							Text(String.localized("Cloud")).tag("cloud")
-								.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.bundleId))
-						}
-						.pickerStyle(.menu)
-						.labelsHidden()
+						// Fixed when the app was signed (Sign screen cards); re-sign to change it.
+						AssignBadge(text: app.method == "cloud" ? String.localized("Cloud") : app.method == "local" ? String.localized("Local") : String.localized("Normal"),
+									tone: app.method == "cloud" ? .info : app.method == "local" ? .success : .neutral)
 					}
 					NotifyMethodExplainer(method: app.method, bundleID: app.bundleId)
 					}
@@ -130,7 +122,7 @@ struct NotificationsView: View {
 			} header: {
 				Text(String.localized("Sign & Install apps"))
 			} footer: {
-				Text(String.localized("Apps you signed & installed with Assign and gave Local or Cloud notifications. Changing Cloud here updates Assign Web, but the notifier inside an installed app is only added when you sign & install it again with Cloud."))
+				Text(String.localized("How each app notifies is chosen with the Local, Cloud and Normal cards on the Sign screen, because it changes what goes into the app. To change it, sign the app again."))
 			}
 		}
 		.navigationTitle(String.localized("Notifications"))
