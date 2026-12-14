@@ -95,7 +95,6 @@ struct NotificationsView: View {
 			} footer: {
 				Text(String.localized("Cloud pushes to your lock screen via ntfy even when the app is closed (Instagram first). Local shows on-device notifications while the app runs. A notification tap opens the app via assign://run."))
 			}
-		}
 			Section {
 				if notify.signedApps.isEmpty {
 					Text(String.localized("No Sign & Install apps registered yet. Pick Local or Cloud under Notifications on the Sign screen."))
