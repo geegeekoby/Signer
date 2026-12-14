@@ -92,6 +92,15 @@ final class SigningHandler: NSObject {
 			try await _locateMachosAndChangeToSDK26(for: movedAppPath)
 		}
 		
+		// Cloud notifier: if Sign & Install chose Cloud, inject the Assign notifier dylib into the guest.
+		if let pend = UserDefaults.standard.dictionary(forKey: "Assign.notify.pendingSign") as? [String: String] {
+			UserDefaults.standard.removeObject(forKey: "Assign.notify.pendingSign")
+			if let dylib = AssignNotifier.stagedDylib() {
+				AssignNotifier.writeConfig(pend, into: movedAppPath)
+				_options.injectionFiles.append(dylib)
+			}
+		}
+
 		if _options.experiment_replaceSubstrateWithEllekit {
 			try await _inject(for: movedAppPath, with: _options)
 		} else {

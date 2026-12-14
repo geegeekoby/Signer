@@ -73,6 +73,13 @@ final class NotificationsManager: ObservableObject {
 		_ = try? await URLSession.shared.data(for: req)
 	}
 
+	/// URL of the Assign Web page that offers "Add to Home Screen" for a Run in Assign app.
+	func homeScreenURL(id: String, name: String) -> URL? {
+		var c = URLComponents(string: base + "/clip.html")
+		c?.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "name", value: name)]
+		return c?.url
+	}
+
 	func requestAuthorization() {
 		UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
 	}

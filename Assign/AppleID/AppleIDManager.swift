@@ -316,7 +316,7 @@ final class AppleIDManager: ObservableObject {
 
 	// MARK: Sign & install
 	/// Prepares an identity for the app and signs it with Assign's normal pipeline. Calls completion on the main queue.
-	func signAndInstall(_ app: AppInfoPresentable, completion: @escaping (Error?) -> Void) {
+	func signAndInstall(_ app: AppInfoPresentable, method: String = "off", completion: @escaping (Error?) -> Void) {
 		Task { @MainActor in
 			do {
 				guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
@@ -333,6 +333,11 @@ final class AppleIDManager: ObservableObject {
 				if identity.isFreeTeam {
 					// Each extension would need its own App ID (free accounts get 10 a week), so drop them.
 					options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
+				}
+				if method == "cloud", let token = NotificationsManager.shared.token {
+					UserDefaults.standard.set(["base": NotificationsManager.shared.base, "token": token, "bundleId": original], forKey: "Assign.notify.pendingSign")
+				} else {
+					UserDefaults.standard.removeObject(forKey: "Assign.notify.pendingSign")
 				}
 				status = .localized("Signing…")
 				FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in

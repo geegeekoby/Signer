@@ -74,6 +74,16 @@ jobs:
           path: IDeviceKitten/IDevice.xcframework
           key: idevice-ios-${{ hashFiles('scripts/build-idevice.sh', 'native/assign-wg/**') }}
 
+      - name: Build notifier dylib (arm64, bundled as base64)
+        run: |
+          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc \
+            -mios-version-min=14.0 -framework Foundation \
+            -install_name @rpath/AssignNotify.dylib \
+            -o /tmp/AssignNotify.dylib native/assign-notify/AssignNotify.m
+          codesign -s - --timestamp=none /tmp/AssignNotify.dylib || true
+          base64 -i /tmp/AssignNotify.dylib > "Assign/Resources/AssignNotify.dylib.b64"
+          ls -la "Assign/Resources/AssignNotify.dylib.b64"
+
       - name: Build (unsigned)
         run: make iphoneos
 
