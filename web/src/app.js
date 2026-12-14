@@ -25,8 +25,43 @@ async function refresh() {
   $("s2").classList.toggle("done", !!S.apple); $("af").classList.toggle("hide", !!S.apple); $("lo").classList.toggle("hide", !S.apple);
   if (!S.dispatchConfigured) $("st").textContent = "Signing isn't set up yet: the GITHUB_DISPATCH_TOKEN environment variable is missing from the Production environment of the signer-web project in Vercel. Add it there, then redeploy.";
   $("sb").disabled = !(S.device && S.apple && (meta || $("tst").checked));
+  loadNotif();
 }
 $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; if (new URLSearchParams(location.search).get("udid")) { history.replaceState(null, "", "/"); }
+
+// --- Notifications (apps registered from Assign installs) ---
+async function loadNotif() {
+  let d; try { d = await api('/api/notify'); } catch (e) { return; }
+  const sub = $('notifSub'), subw = $('notifSubWeb');
+  if (sub) sub.href = d.ntfyDeepLink; if (subw) subw.href = d.ntfyUrl;
+  if ($('notifTopic')) $('notifTopic').textContent = d.topic;
+  const anyCloud = (d.apps || []).some(function(a){ return a.method === 'cloud'; });
+  $('notifNtfy').classList.toggle('hide', !anyCloud);
+  const L = $('notifList'); L.innerHTML = '';
+  if (!d.apps || !d.apps.length) { L.textContent = 'No apps yet. Sign & install an app in Assign, then it shows up here.'; return; }
+  for (const a of d.apps) {
+    const row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;padding-bottom:10px;border-bottom:1px solid #8882';
+    const name = document.createElement('div'); name.style.cssText = 'flex:1;min-width:120px;color:var(--fg)';
+    name.innerHTML = '<b>' + escapeHtml(a.name) + '</b><div class="mut">' + escapeHtml(a.bundleId) + (a.expired ? ' · session expired' : '') + '</div>';
+    row.append(name);
+    const seg = document.createElement('div'); seg.style.cssText = 'display:flex;gap:4px';
+    const methods = a.cloudSupported ? ['off','local','cloud'] : ['off','local'];
+    for (const m of methods) {
+      const b = document.createElement('button'); b.textContent = m.charAt(0).toUpperCase() + m.slice(1);
+      b.className = a.method === m ? '' : 'sec';
+      b.style.cssText = 'width:auto;margin:0;padding:8px 12px;font-size:14px';
+      b.onclick = async function(){ $('notifErr').textContent=''; try { await api('/api/notify',{method:'POST',body:JSON.stringify({action:'setMethod',bundleId:a.bundleId,method:m})}); loadNotif(); } catch(e){ $('notifErr').textContent = e.message; } };
+      seg.append(b);
+    }
+    row.append(seg);
+    if (!a.cloudSupported) { const note = document.createElement('div'); note.className='mut'; note.style.width='100%'; note.textContent='Cloud watching isn\'t available for this app yet (Instagram is supported first).'; row.append(note); }
+    L.append(row);
+  }
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+if ($('notifTest')) $('notifTest').onclick = async function(){ $('notifTe').textContent='Sending\u2026'; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'test'})}); $('notifTe').textContent = r.ok ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; } catch(e){ $('notifTe').textContent = e.message; } };
+if ($('notifPairBtn')) $('notifPairBtn').onclick = async function(){ $('notifErr').textContent=''; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'pair'})}); $('notifPairCode').textContent = r.code; } catch(e){ $('notifErr').textContent = e.message; } };
+
 refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };
 $("out").onclick = async () => { await api("/api/session", { method: "DELETE" }); location.reload(); };
 $("lo").onclick = async () => { await api("/api/apple", { method: "POST", body: JSON.stringify({ action: "logout" }) }); refresh(); };

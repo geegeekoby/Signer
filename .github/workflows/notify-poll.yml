@@ -1,0 +1,32 @@
+name: Notify poll
+# Free scheduled poller for Assign Web cloud notifications (repo is public -> Actions minutes are free).
+# GitHub cron fires at most every 5 minutes (and can be delayed), so each run loops for ~5 minutes,
+# calling the poll endpoint about once a minute. That gives roughly 1-minute notification latency for free.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: notify-poll
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Poll Assign Web every ~60s for ~5 minutes
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BASE: https://signer-web-uniqu3nam3-4589.vercel.app
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret is not set on this repo; add it (same value as the Vercel env var) under Settings -> Secrets -> Actions." >&2
+            exit 1
+          fi
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /tmp/out -w '%{http_code}' -X POST "$BASE/api/notify-poll" -H "Authorization: Bearer $CRON_SECRET" --max-time 60 || echo 000)
+            echo "poll $i -> HTTP $code: $(cat /tmp/out 2>/dev/null | head -c 200)"
+            if [ "$i" -lt 5 ]; then sleep 60; fi
+          done
