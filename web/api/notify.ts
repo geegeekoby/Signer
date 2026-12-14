@@ -125,7 +125,9 @@ async function ingest(req: Request) {
 
 // --- Scheduled poll (CRON_SECRET) ---
 async function poll(req: Request) {
-  if (bearer(req) !== (process.env.CRON_SECRET || "\u0000")) return json({ error: "forbidden" }, 403);
+  const b = bearer(req);
+  const okAuth = (!!process.env.CRON_SECRET && b === process.env.CRON_SECRET) || (!!process.env.SIGNER_RUNNER_SECRET && b === process.env.SIGNER_RUNNER_SECRET);
+  if (!okAuth) return json({ error: "forbidden" }, 403);
   const c = await loadCfg();
   let pushed = 0, checked = 0, changed = false;
   for (const a of Object.values(c.apps)) {
