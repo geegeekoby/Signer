@@ -19,7 +19,7 @@ final class DirectInstallPresenter: ObservableObject {
 }
 
 struct DirectInstallJob: Identifiable {
-	enum Kind { case signed, appleID, refresh(DirectRefreshRecord), refreshAssign }
+	enum Kind { case signed, appleID, refresh(DirectRefreshRecord), refreshAssign, updateAssign(AssignRelease) }
 	let id = UUID()
 	let kind: Kind
 	let app: AppInfoPresentable?
@@ -101,6 +101,17 @@ struct DirectInstallSetupView: View {
 					)
 					.textCase(nil)
 				}
+			}
+
+			Section {
+				Button {
+					manager.redoSetup()
+					guideStart = SetupStep.Item(step: .appleID)
+				} label: {
+					Label(String.localized("Redo install setup"), systemImage: "arrow.counterclockwise")
+				}
+			} footer: {
+				Text(String.localized("Setup is remembered once an install works. Use this if installs stop working and you want to go through the steps again."))
 			}
 
 			Section {
@@ -187,13 +198,21 @@ struct DirectInstallSheet: View {
 						if !manager.isReady && !started {
 							_setupCard()
 						}
+						if case .updateAssign = job.kind, !finished {
+							Label(String.localized("Assign closes when the install finishes. Open it again afterwards."), systemImage: "info.circle")
+								.font(.footnote).foregroundStyle(.secondary)
+								.frame(maxWidth: .infinity, alignment: .leading)
+						}
 						if started && errorText == nil {
 							_progress()
 						}
 						if let errorText {
 							AssignIssueCard(issue: AssignIssue(raw: errorText)) {
 								switch AssignIssue(raw: errorText).fix {
-								case .setup: guideStart = SetupStep.Item(step: .pair)
+								case .setup:
+									// Only the step that's actually missing, not the whole flow.
+									let live = SetupStep.states(manager, appleID)
+									guideStart = SetupStep.Item(step: SetupStep.allCases.first(where: { !live[$0.rawValue] }) ?? .pair)
 								case .appleID: guideStart = SetupStep.Item(step: .appleID)
 								case .retry, .resign: _start()
 								case .resignAssign, .none: break
@@ -356,12 +375,15 @@ struct DirectInstallSheet: View {
 					try await manager.refresh(record, viewModel: viewModel)
 				case .refreshAssign:
 					try await manager.refreshAssign(viewModel: viewModel)
+				case .updateAssign(let release):
+					try await manager.updateAssign(release, viewModel: viewModel)
 				}
 				finished = true
 				AssignHaptics.success()
 			} catch {
 				appleID.status = nil
 				errorText = String(describing: error)
+				manager.noteInstallFailure(errorText ?? "")
 			}
 		}
 	}

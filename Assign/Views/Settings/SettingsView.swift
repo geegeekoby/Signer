@@ -63,6 +63,7 @@ struct SettingsView: View {
 				}
 				
 				NBSection(.localized("About")) {
+					UpdateCheckRow()
 					NavigationLink(destination: AboutView()) {
 						_label(.localized("About Assign"), "info.circle.fill")
 					}

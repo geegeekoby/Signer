@@ -73,6 +73,24 @@ jobs:
           echo "Using Build run $RUN"
           gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n Assign-ipa -D ipa
           cp ipa/Assign.ipa assets/Assign.ipa
+          SHA=$(gh run list -R "$GITHUB_REPOSITORY" -w Build -b main -s success -L 1 --json headSha -q '.[0].headSha')
+          NOTES_LINE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA" -q '.commit.message' | head -n 1)
+          # version.json is generated from the IPA's own Info.plist, so it can never drift from the build.
+          unzip -p assets/Assign.ipa 'Payload/*.app/Info.plist' > Info.plist
+          python3 - "$NOTES_LINE" "$SHA" "$GITHUB_REPOSITORY" <<'PY'
+          import json, plistlib, sys
+          d = plistlib.load(open("Info.plist", "rb"))
+          out = {
+              "version": d["CFBundleShortVersionString"],
+              "build": d["CFBundleVersion"],
+              "bundleId": d["CFBundleIdentifier"],
+              "ipa": "https://github.com/%s/releases/download/installer/Assign.ipa" % sys.argv[3],
+              "notes": sys.argv[1],
+              "sha": sys.argv[2],
+          }
+          json.dump(out, open("assets/version.json", "w"), indent=2)
+          print(json.dumps(out, indent=2))
+          PY
           ls -la assets
       - name: Publish release "installer"
         run: |

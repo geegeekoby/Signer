@@ -37,6 +37,9 @@ final class DirectInstallManager: ObservableObject {
 	static let shared = DirectInstallManager()
 
 	@AppStorage("Assign.direct.developerModeConfirmed") var developerModeConfirmed = false
+	/// Set once an install has gone through (or every step was seen done). While true, setup screens are skipped.
+	/// Cleared only when the pairing is rejected, Developer Mode is off, or the user taps "Redo install setup".
+	@AppStorage("Assign.direct.setupComplete") var setupComplete = false
 	@Published private(set) var vpn = LoopbackVPNStatus(tunnelInterfaceUp: false, lockdownReachable: false, interfaceName: nil)
 	@Published private(set) var pairedDeviceName: String?
 	@Published private(set) var records: [DirectRefreshRecord] = []
@@ -64,13 +67,41 @@ final class DirectInstallManager: ObservableObject {
 		if FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile()) { return .localized("Imported pairing file") }
 		return .localized("Not paired")
 	}
-	var isReady: Bool { hasPairing && vpn.isReady }
+	var isReady: Bool { hasPairing && (setupComplete || vpn.isReady) }
+
+	/// Called after a successful install or when every setup step is seen done.
+	func markSetupComplete() {
+		developerModeConfirmed = true
+		if !setupComplete { setupComplete = true; objectWillChange.send() }
+	}
+
+	/// Called when an install fails in a way setup would fix. Re-opens only what actually went wrong.
+	func noteInstallFailure(_ raw: String) {
+		let e = raw.lowercased()
+		let pairing = e.contains("invalidhost") || e.contains("pairing") || e.contains("pair record") || e.contains("could not open afc") || ((e.contains("brokenpipe") || e.contains("broken pipe")) && e.contains("secure session"))
+		let devMode = e.contains("developer mode") || e.contains("developermode")
+		let tunnel = e.contains("brokenpipe") || e.contains("broken pipe") || e.contains("afc") || e.contains("timed out") || e.contains("could not connect")
+		if devMode { developerModeConfirmed = false }
+		if pairing || devMode || tunnel { setupComplete = false; objectWillChange.send() }
+	}
+
+	/// Settings › Redo install setup.
+	func redoSetup() {
+		setupComplete = false
+		developerModeConfirmed = false
+		objectWillChange.send()
+		refreshVPN()
+	}
+
 
 	func refreshVPN() {
 		WireGuardLoopback.shared.ensureRunning()
 		Task.detached {
 			let status = LoopbackVPN.check()
-			await MainActor.run { self.vpn = status }
+			await MainActor.run {
+				self.vpn = status
+				if self.hasPairing && status.isReady && self.developerModeConfirmed { self.markSetupComplete() }
+			}
 		}
 	}
 
@@ -79,6 +110,7 @@ final class DirectInstallManager: ObservableObject {
 		WireGuardLoopback.shared.ensureRunning()
 		let status = await Task.detached { LoopbackVPN.check() }.value
 		vpn = status
+		if hasPairing && status.isReady && developerModeConfirmed { markSetupComplete() }
 		WireGuardLoopback.shared.refreshStats()
 		return status
 	}
@@ -179,7 +211,7 @@ final class DirectInstallManager: ObservableObject {
 		let packageURL = try await handler.archive()
 		let proxy = InstallationProxy(viewModel: viewModel)
 		try await proxy.install(at: packageURL, suspend: app.identifier == Bundle.main.bundleIdentifier)
-		developerModeConfirmed = true
+		markSetupComplete()
 	}
 
 	// MARK: Refresh list
@@ -291,15 +323,44 @@ final class DirectInstallManager: ObservableObject {
 	/// Packs the running copy of Assign into an IPA, re-signs it with a fresh 7-day profile and reinstalls it.
 	/// iOS closes Assign while it replaces itself; open it again afterwards.
 	func refreshAssign(viewModel: InstallerStatusViewModel) async throws {
-		refreshStatus = .localized("Packing Assign…")
+		try await _reinstallAssign(from: nil, viewModel: viewModel)
+	}
+
+	/// Downloads the published Assign.ipa, then signs it with the signed-in Apple ID (same bundle ID and
+	/// entitlements as the running copy, so data survives) and installs it over the current copy.
+	/// iOS closes Assign when the install finishes; open it again afterwards.
+	func updateAssign(_ release: AssignRelease, viewModel: InstallerStatusViewModel) async throws {
+		guard let url = URL(string: release.ipa), url.scheme == "https" else {
+			throw DirectInstallError.message(.localized("The update address isn't valid."))
+		}
+		try await _reinstallAssign(from: url, viewModel: viewModel)
+	}
+
+	private func _reinstallAssign(from remote: URL?, viewModel: InstallerStatusViewModel) async throws {
+		refreshStatus = remote == nil ? .localized("Packing Assign…") : .localized("Downloading the update…")
 		defer { refreshStatus = nil }
 		let fm = FileManager.default
 		let work = fm.temporaryDirectory.appendingPathComponent("AssignSelf_\(UUID().uuidString)", isDirectory: true)
-		let payload = work.appendingPathComponent("Payload", isDirectory: true)
-		try fm.createDirectory(at: payload, withIntermediateDirectories: true)
-		try fm.copyItem(at: Bundle.main.bundleURL, to: payload.appendingPathComponent("Assign.app"))
+		try fm.createDirectory(at: work, withIntermediateDirectories: true)
 		let ipa = work.appendingPathComponent("Assign.ipa")
-		try Zip.zipFiles(paths: [payload], zipFilePath: ipa, password: nil, progress: nil)
+		if let remote {
+			var req = URLRequest(url: remote)
+			req.cachePolicy = .reloadIgnoringLocalCacheData
+			let (tmp, resp) = try await URLSession.shared.download(for: req)
+			guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+				throw DirectInstallError.message(.localized("Couldn't download the update (the server answered %lld). Try again in a minute.", arguments: (resp as? HTTPURLResponse)?.statusCode ?? 0))
+			}
+			let size = (try? fm.attributesOfItem(atPath: tmp.path)[.size] as? Int) ?? 0
+			guard size > 1_000_000 else {
+				throw DirectInstallError.message(.localized("The downloaded update looks incomplete. Try again."))
+			}
+			try fm.moveItem(at: tmp, to: ipa)
+		} else {
+			let payload = work.appendingPathComponent("Payload", isDirectory: true)
+			try fm.createDirectory(at: payload, withIntermediateDirectories: true)
+			try fm.copyItem(at: Bundle.main.bundleURL, to: payload.appendingPathComponent("Assign.app"))
+			try Zip.zipFiles(paths: [payload], zipFilePath: ipa, password: nil, progress: nil)
+		}
 		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
 			FR.handlePackageFile(ipa) { error in
 				if let error { cont.resume(throwing: error) } else { cont.resume() }
