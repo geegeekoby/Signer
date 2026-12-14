@@ -63,12 +63,17 @@ export const ntfyDeepLink = (topic: string) => "ntfy://ntfy.sh/" + topic;
 // Header values must be latin1-safe; Instagram names can be unicode, so keep the title ASCII and put the rest in the body.
 function asciiHeader(s: string): string { return s.replace(/[^\x20-\x7E]/g, "").slice(0, 120) || "Assign"; }
 
-export async function pushNtfy(topic: string, opts: { title: string; body: string; click?: string; tags?: string; priority?: string }): Promise<boolean> {
+export async function pushNtfy(topic: string, opts: { title: string; body: string; click?: string; tags?: string; priority?: string; icon?: string }): Promise<boolean> {
   try {
     const headers: Record<string, string> = { Title: asciiHeader(opts.title) };
     if (opts.click) headers["Click"] = opts.click;
     if (opts.tags) headers["Tags"] = opts.tags;
     if (opts.priority) headers["Priority"] = opts.priority;
+    if (opts.icon && /^https:\/\//.test(opts.icon)) {
+      headers["Attach"] = opts.icon; // iOS ntfy shows an attached image as the notification thumbnail
+      headers["Filename"] = "icon." + (/\.jpe?g($|\?)/i.test(opts.icon) ? "jpg" : "png");
+      headers["Icon"] = opts.icon; // Android only; harmless on iOS
+    }
     const r = await fetch(ntfyUrl(topic), { method: "POST", headers, body: opts.body, signal: AbortSignal.timeout(10000) });
     return r.ok;
   } catch { return false; }

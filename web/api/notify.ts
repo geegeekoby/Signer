@@ -6,6 +6,7 @@ import {
   loadCfg, saveCfg, ntfyUrl, ntfyDeepLink, pushNtfy, pollInstagram, CLOUD_SUPPORTED,
 } from "./_lib/notify.js";
 import type { NotifyMethod } from "./_lib/notify.js";
+import { appIconUrl } from "./_lib/appicon.js";
 
 function op(req: Request): string { return new URL(req.url).searchParams.get("op") || ""; }
 function bearer(req: Request): string { return (req.headers.get("authorization") || "").replace(/^Bearer /, ""); }
@@ -36,7 +37,7 @@ async function testForm(req: Request) {
   // "Send test notification" submitted as a plain HTML form (no JavaScript needed).
   if (!isOwner(req)) return Response.redirect(new URL(req.url).origin + "/", 303);
   const c = await loadCfg();
-  const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark" });
+  const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark", icon: await appIconUrl(null, new URL(req.url).origin) });
   return new Response(null, { status: 303, headers: { Location: new URL(req.url).origin + "/?ntfytest=" + (ok ? "ok" : "fail") + "#notif", "Cache-Control": "no-store" } });
 }
 
@@ -45,6 +46,7 @@ export async function POST(req: Request) {
     case "testform": return testForm(req);
     case "pair": return pair(req);
     case "register": return register(req);
+    case "test": return deviceTest(req);
     case "ingest": return ingest(req);
     case "poll": return poll(req);
     default: return ownerAction(req);
@@ -71,7 +73,7 @@ async function ownerAction(req: Request) {
       return json({ ok: true });
     }
     case "test": {
-      const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark" });
+      const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark", icon: await appIconUrl(null, new URL(req.url).origin) });
       return json({ ok });
     }
     case "paste": { // hidden testing fallback (no page): seed a cloud app's session by hand
@@ -105,6 +107,14 @@ async function pair(req: Request) {
   c.devices[token] = { pairedAt: Date.now() };
   delete c.pair; await saveCfg(c);
   return json({ token, ntfyTopic: c.topic, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic), ingestUrl: new URL("/api/notify?op=ingest", req.url).toString(), registerUrl: new URL("/api/notify?op=register", req.url).toString() });
+}
+
+// --- Paired Assign app asks the server to send a test push to its ntfy topic (device-token auth) ---
+async function deviceTest(req: Request) {
+  const c = await loadCfg();
+  if (!c.devices[bearer(req)]) return json({ error: "This iPhone isn't paired with Assign Web any more. Pair it again." }, 403);
+  const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark", icon: await appIconUrl(null, new URL(req.url).origin) });
+  return json({ ok });
 }
 
 // --- Assign app registers an app it signed/installed (device-token auth) ---
@@ -156,7 +166,7 @@ async function poll(req: Request) {
       if (res.reason === "throttled") {
         a.backoffUntil = Date.now() + 5 * 60 * 1000; // rest this account for ~5 minutes
         if (!a.backoffNotified) {
-          await pushNtfy(c.topic, { title: "Assign", body: "Instagram is rate-limiting or asking for a security check. Pausing its notifications for a few minutes.", tags: "hourglass" });
+          await pushNtfy(c.topic, { title: "Assign", body: "Instagram is rate-limiting or asking for a security check. Pausing its notifications for a few minutes.", tags: "hourglass", icon: await appIconUrl(null, new URL(req.url).origin) });
           a.backoffNotified = true;
         }
         changed = true;
@@ -164,7 +174,7 @@ async function poll(req: Request) {
       }
       // reason === "expired"
       if (!a.expiredNotified) {
-        await pushNtfy(c.topic, { title: "Assign", body: "Instagram sign-in expired. Open Instagram (signed by Assign) to reconnect notifications.", tags: "warning", priority: "high" });
+        await pushNtfy(c.topic, { title: "Assign", body: "Instagram sign-in expired. Open Instagram (signed by Assign) to reconnect notifications.", tags: "warning", priority: "high", icon: await appIconUrl(null, new URL(req.url).origin) });
         a.expired = true; a.expiredNotified = true; changed = true;
       }
       continue;
@@ -174,7 +184,7 @@ async function poll(req: Request) {
       if (lastTs === 0) { c.seen[a.bundleId] = res.maxTs; changed = true; }
       else {
         for (const e of res.events) {
-          const ok = await pushNtfy(c.topic, { title: "Instagram", body: e.sender + ": " + e.preview, click: a.click || "instagram://direct-inbox", tags: "speech_balloon" });
+          const ok = await pushNtfy(c.topic, { title: "Instagram", body: e.sender + ": " + e.preview, click: a.click || "instagram://direct-inbox", tags: "speech_balloon", icon: await appIconUrl(a.bundleId, new URL(req.url).origin) });
           if (ok) pushed++;
         }
         if (res.maxTs > lastTs) { c.seen[a.bundleId] = res.maxTs; changed = true; }
