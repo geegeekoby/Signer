@@ -28,6 +28,8 @@ async function refresh() {
   loadNotif();
 }
 $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: $("pc").value }) }); $("pc").value = ""; if (new URLSearchParams(location.search).get("udid")) { history.replaceState(null, "", "/"); }
+    await refresh();
+  } catch (e) { $("pce").textContent = e.message; } };
 
 // --- Notifications (apps registered from Assign installs) ---
 async function loadNotif() {
@@ -63,7 +65,7 @@ if ($('notifCopy')) $('notifCopy').onclick = async function(){ const t = $('noti
 if ($('notifTest')) $('notifTest').onclick = async function(ev){ ev.preventDefault(); $('notifTe').textContent='Sending\u2026'; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'test'})}); $('notifTe').textContent = r.ok ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; } catch(e){ $('notifTe').textContent = e.message; } };
 if ($('notifPairBtn')) $('notifPairBtn').onclick = async function(){ $('notifErr').textContent=''; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'pair'})}); $('notifPairCode').textContent = r.code; } catch(e){ $('notifErr').textContent = e.message; } };
 
-refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };
+refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; });
 $("out").onclick = async () => { await api("/api/session", { method: "DELETE" }); location.reload(); };
 $("lo").onclick = async () => { await api("/api/apple", { method: "POST", body: JSON.stringify({ action: "logout" }) }); refresh(); };
 $("ab").onclick = async () => {
