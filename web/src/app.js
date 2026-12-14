@@ -33,10 +33,9 @@ $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/ap
 async function loadNotif() {
   let d; try { d = await api('/api/notify'); } catch (e) { return; }
   const sub = $('notifSub'), subw = $('notifSubWeb');
-  if (sub) sub.href = d.ntfyDeepLink; if (subw) subw.href = d.ntfyUrl;
+  if (sub) sub.href = d.ntfyUrl; if (subw) subw.href = d.ntfyUrl;
   if ($('notifTopic')) $('notifTopic').textContent = d.topic;
   const anyCloud = (d.apps || []).some(function(a){ return a.method === 'cloud'; });
-  $('notifNtfy').classList.toggle('hide', !anyCloud);
   const L = $('notifList'); L.innerHTML = '';
   if (!d.apps || !d.apps.length) { L.textContent = 'No apps yet. Sign & install an app in Assign, then it shows up here.'; return; }
   for (const a of d.apps) {
@@ -59,6 +58,7 @@ async function loadNotif() {
   }
 }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+if ($('notifCopy')) $('notifCopy').onclick = async function(){ const t = $('notifTopic').textContent; try { await navigator.clipboard.writeText(t); } catch(e){ const r=document.createRange(); r.selectNodeContents($('notifTopic')); const sl=getSelection(); sl.removeAllRanges(); sl.addRange(r); try{document.execCommand('copy');}catch(_){} } $('notifCopy').textContent='Copied'; setTimeout(function(){ $('notifCopy').textContent='Copy topic'; },1500); };
 if ($('notifTest')) $('notifTest').onclick = async function(){ $('notifTe').textContent='Sending\u2026'; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'test'})}); $('notifTe').textContent = r.ok ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; } catch(e){ $('notifTe').textContent = e.message; } };
 if ($('notifPairBtn')) $('notifPairBtn').onclick = async function(){ $('notifErr').textContent=''; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'pair'})}); $('notifPairCode').textContent = r.code; } catch(e){ $('notifErr').textContent = e.message; } };
 

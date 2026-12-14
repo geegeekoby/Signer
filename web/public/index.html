@@ -37,12 +37,14 @@ button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{colo
 <div id="notif" class="card"><h2><span class="n">&#128276;</span>Notifications</h2>
 <div class="mut" style="color:var(--fg)">Apps you sign &amp; install with Assign appear here. Pick how each one notifies you. <b>Cloud</b> pushes to your lock screen through the free ntfy app; <b>Local</b> uses on-device notifications only.</div>
 <div id="notifList" class="mut" style="margin-top:10px">Loading…</div>
-<details id="notifNtfy" class="hide"><summary>Set up ntfy for Cloud apps</summary>
+<div id="notifNtfy" style="margin-top:14px;padding-top:12px;border-top:1px solid #8882"><h3 style="margin:0 0 6px;font-size:16px">Set up ntfy for Cloud apps</h3>
 <ol class="st"><li>Install <b>ntfy</b> from the App Store and allow notifications.</li>
-<li>Tap <b>Subscribe in ntfy</b> below (or add topic <code id="notifTopic"></code> in the app).</li></ol>
-<a class="btn" id="notifSub" href="#">Subscribe in ntfy</a>
-<a class="btn sec" id="notifSubWeb" href="#" target="_blank" rel="noopener">Open topic on ntfy.sh</a>
-<button id="notifTest" class="sec">Send test notification</button><div id="notifTe" class="mut"></div></details>
+<li>Tap <b>Subscribe in ntfy</b> below. If ntfy doesn't open the topic, tap <b>Copy topic</b>, open ntfy, tap <b>+</b> and paste it.</li></ol>
+<a class="btn" id="notifSub" href="#" target="_blank" rel="noopener" style="display:block;text-align:center;font-size:18px;padding:14px;margin-top:10px">Subscribe in ntfy</a>
+<div class="mut" style="margin-top:10px">Your topic</div>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><code id="notifTopic" style="font-size:15px;font-weight:700;word-break:break-all;user-select:all;flex:1;min-width:160px"></code><button id="notifCopy" class="sec" type="button">Copy topic</button></div>
+<a class="btn sec" id="notifSubWeb" href="#" target="_blank" rel="noopener" style="margin-top:8px">Open topic on ntfy.sh</a>
+<button id="notifTest" class="sec" style="margin-top:8px">Send test notification</button><div id="notifTe" class="mut"></div></div>
 <details id="notifPair"><summary>Connect the Assign app</summary>
 <div class="mut" style="margin-top:6px">In Assign on your iPhone, open Settings &rarr; Notifications &rarr; Connect, and enter this code. It lets the apps Assign installs register here and send their notifications.</div>
 <button id="notifPairBtn" class="sec">Show pairing code</button><div id="notifPairCode" class="okc" style="font-size:22px;font-weight:700;text-align:center;letter-spacing:3px"></div></details>
@@ -61,5 +63,5 @@ button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{colo
 <a class="btn sec" href="/shield-updates.mobileconfig">Install Shield + hold updates</a></details></div>
 
 
-<script src="/app.js?v=2c063bef90f8" defer onerror="document.getElementById('pce').textContent='The page script failed to load. Reload the page.'"></script>
+<script src="/app.js?v=2e005ecfdfd8" defer onerror="document.getElementById('pce').textContent='The page script failed to load. Reload the page.'"></script>
 </body></html>
