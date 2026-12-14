@@ -83,7 +83,7 @@ final class NotificationsManager: ObservableObject {
 	/// Called after a successful Sign & Install: remembers the choice and registers the app with Assign Web.
 	func recordSigned(bundleId: String?, name: String, method: String) {
 		guard let bundleId else { return }
-		rememberChoice(bundleId: bundleId, method: method)
+		NotificationsManager.rememberChoice(bundleId: bundleId, method: method)
 		signedApps.removeAll { $0.bundleId == bundleId }
 		if method != "off" { signedApps.append(SignedNotifyApp(bundleId: bundleId, name: name, method: method)) }
 		_saveSigned()
@@ -93,7 +93,7 @@ final class NotificationsManager: ObservableObject {
 	func setSignedMethod(_ app: SignedNotifyApp, method: String) {
 		guard let i = signedApps.firstIndex(where: { $0.bundleId == app.bundleId }) else { return }
 		signedApps[i].method = method
-		rememberChoice(bundleId: app.bundleId, method: method)
+		NotificationsManager.rememberChoice(bundleId: app.bundleId, method: method)
 		_saveSigned()
 		let a = signedApps[i]
 		Task { await register(id: a.bundleId, bundleId: a.bundleId, name: a.name, method: method) }

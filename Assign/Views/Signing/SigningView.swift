@@ -322,7 +322,6 @@ extension SigningView {
 	}
 
 	@ViewBuilder
-	@ViewBuilder
 	private func _notificationsRow() -> some View {
 		VStack(alignment: .leading, spacing: 4) {
 			Picker(selection: Binding(get: { _notifyMethod }, set: { _notifyMethod = $0; _notifyTouched = true; NotificationsManager.rememberChoice(bundleId: app.identifier, method: $0) })) {
