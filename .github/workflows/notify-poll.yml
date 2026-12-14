@@ -26,7 +26,7 @@ jobs:
             exit 1
           fi
           for i in 1 2 3 4 5; do
-            code=$(curl -s -o /tmp/out -w '%{http_code}' -X POST "$BASE/api/notify-poll" -H "Authorization: Bearer $CRON_SECRET" --max-time 60 || echo 000)
+            code=$(curl -s -o /tmp/out -w '%{http_code}' -X POST "$BASE/api/notify?op=poll" -H "Authorization: Bearer $CRON_SECRET" --max-time 60 || echo 000)
             echo "poll $i -> HTTP $code: $(cat /tmp/out 2>/dev/null | head -c 200)"
             if [ "$i" -lt 5 ]; then sleep 60; fi
           done
