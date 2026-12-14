@@ -40,6 +40,7 @@ struct AppleIDView: View {
 					}
 					.padding(.vertical, AssignTheme.Space.xs)
 					.accessibilityElement(children: .combine)
+					AppIDQuotaLine()
 					Button(role: .destructive) {
 						AssignHaptics.warning()
 						manager.signOut()

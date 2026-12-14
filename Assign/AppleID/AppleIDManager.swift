@@ -35,10 +35,20 @@ final class AppleIDManager: ObservableObject {
 		var teamIsFree: Bool?
 	}
 	private struct StoredKey: Codable { var serial: String; var der: Data }
+	struct AppIDQuota: Equatable {
+		let limit: Int
+		let used: Int
+		/// When the oldest App ID in the 7-day window frees its slot (its creation + 7 days).
+		let nextFree: Date?
+		var left: Int { max(0, limit - used) }
+	}
 
 	@Published private(set) var signedInAppleID: String?
 	@Published private(set) var teamName: String?
 	@Published var status: String?
+	/// Free-account App ID allowance for the last 7 days. Nil when unknown or the team isn't free.
+	@Published private(set) var appIDQuota: AppIDQuota?
+	private var quotaRefresh: Task<Void, Never>?
 	/// True during unattended refreshes: never wait for a 2FA code nobody will see.
 	var unattended = false
 	@Published var pendingTwoFactor: TwoFactorRequest?
@@ -133,6 +143,7 @@ final class AppleIDManager: ObservableObject {
 		for account in ["credentials", "session"] { AppleIDKeychain.remove(account) }
 		signedInAppleID = nil
 		teamName = nil
+		appIDQuota = nil
 		Task { await AnisetteProvider.shared.reset() }
 	}
 
@@ -190,6 +201,28 @@ final class AppleIDManager: ObservableObject {
 			dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)
 		}
 		return (dev, stored)
+	}
+
+	// MARK: App ID allowance
+	/// Reads how many of a free account's 10 weekly App IDs are left. Uses the stored session only: it never
+	/// signs in again, and any failure just hides the counter.
+	func refreshAppIDQuota() async {
+		guard let stored = AppleIDKeychain.getCodable(StoredSession.self, "session"), let teamID = stored.teamID,
+			  stored.teamIsFree ?? true else { appIDQuota = nil; return }
+		let dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)
+		guard let q = try? await dev.appIDQuota(teamID: teamID) else { return }
+		let used = q.available.map { max(0, q.limit - $0) } ?? q.expirations.count
+		appIDQuota = AppIDQuota(limit: q.limit, used: min(used, q.limit), nextFree: q.expirations.first)
+	}
+
+	/// Refreshes the allowance shortly after App IDs were created, so a burst of signing makes one request.
+	private func scheduleAppIDQuotaRefresh() {
+		quotaRefresh?.cancel()
+		quotaRefresh = Task { [weak self] in
+			try? await Task.sleep(nanoseconds: 1_500_000_000)
+			guard !Task.isCancelled else { return }
+			await self?.refreshAppIDQuota()
+		}
 	}
 
 	/// Devices already registered on the signed-in team.
@@ -263,7 +296,7 @@ final class AppleIDManager: ObservableObject {
 	/// - Parameter exactIdentifier: use the identifier as-is (used for Assign's own App ID in host mode).
 	/// - Parameter targetDevice: when set, that device is registered on the team instead of this one (sign-only flow).
 	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false, targetDevice: (name: String, udid: String)? = nil) async throws -> AppleIDSigningIdentity {
-		defer { status = nil }
+		defer { status = nil; scheduleAppIDQuotaRefresh() }
 		status = .localized("Contacting Apple…")
 		let (dev, stored) = try await developerClient()
 		guard let teamID = stored.teamID else { throw AppleIDError.noTeam }
@@ -377,6 +410,7 @@ final class AppleIDManager: ObservableObject {
 	/// with a profile that matches it.
 	func prepareExtensionProfiles(originalBundleID: String, signedBundleID: String, kept: [AppExtensionItem]) async throws {
 		guard !kept.isEmpty else { return }
+		defer { scheduleAppIDQuotaRefresh() }
 		let (dev, stored) = try await developerClient()
 		guard let teamID = stored.teamID else { throw AppleIDError.noTeam }
 		var profiles: [String: Data] = [:]

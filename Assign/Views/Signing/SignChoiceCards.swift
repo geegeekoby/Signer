@@ -17,6 +17,14 @@ struct SignChoiceCards: View {
 
 	private var cloudSupported: Bool { NotifyMethodExplainer.cloudSupported(bundleID: bundleID) }
 	private var keptCount: Int { extensions.filter { !extensionsOff.contains($0.relativePath) }.count }
+	/// App IDs the ticked card would use at most (an App ID Apple already has for this app isn't counted again).
+	private var neededAppIDs: Int? {
+		switch choice {
+		case "local", "cloud": return 1
+		case "normal": return 1 + keptCount
+		default: return nil
+		}
+	}
 
 	var body: some View {
 		VStack(spacing: AssignTheme.Space.s) {
@@ -40,6 +48,8 @@ struct SignChoiceCards: View {
 				pros: [String.localized("Share sheet, widgets and other extensions kept"), String.localized("No Assign notifications")],
 				cons: [String.localized("Uses an extra App ID per extension, against the free 10-per-week limit and the 3-app limit"), String.localized("No push notifications on a free Apple ID")]
 			)
+			AppIDQuotaLine(needed: neededAppIDs)
+				.padding(.horizontal, AssignTheme.Space.xs)
 		}
 	}
 
