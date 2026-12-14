@@ -149,6 +149,7 @@ struct InstallPreviewView: View {
 		.onAppear {
 			guard !isSharing else { _install(); return }
 			_notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier)
+			NormalSignPlan.shared.clear(bundleId: app.identifier)
 			_awaitingNotifyChoice = true
 		}
 		

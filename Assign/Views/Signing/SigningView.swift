@@ -35,8 +35,33 @@ struct SigningView: View {
 	/// (or while this cover was still animating away) the sheet never appeared.
 	@State private var _directJob: DirectInstallJob?
 	@ObservedObject private var _notify = NotificationsManager.shared
-	@State private var _notifyMethod = "off"
-	@State private var _notifyTouched = false
+	/// Local / Cloud / Normal card ticked on the Sign screen (nil = none yet).
+	@State private var _signChoice: String? = nil
+	@State private var _extensions: [AppExtensionItem] = []
+	@State private var _extensionsOff: Set<String> = []
+
+	private var _notifyMethod: String {
+		switch _signChoice {
+		case "local": return "local"
+		case "cloud": return "cloud"
+		default: return "off"
+		}
+	}
+
+	private var _needsChoice: Bool { _method == .appleID && _signChoice == nil }
+
+	private func _applySignChoice() {
+		guard _method == .appleID, let c = _signChoice else { NormalSignPlan.shared.clear(bundleId: app.identifier); return }
+		SignChoiceStore.remember(bundleId: app.identifier, choice: c)
+		if c == "normal" {
+			let kept = _extensions.filter { !_extensionsOff.contains($0.relativePath) }
+			NormalSignPlan.shared.setNormal(bundleId: app.identifier, kept: kept)
+			SignChoiceStore.rememberExtensionsOff(bundleId: app.identifier, off: _extensionsOff)
+		} else {
+			NormalSignPlan.shared.clear(bundleId: app.identifier)
+		}
+		NotificationsManager.rememberChoice(bundleId: app.identifier, method: _notifyMethod)
+	}
 
 	private enum _Method: Hashable { case appleID, certificate }
 	private enum _Target: Hashable { case thisDevice, anotherDevice }
@@ -94,7 +119,15 @@ struct SigningView: View {
 				}
 				_customizationOptions(for: app)
 				_customizationProperties(for: app)
-				
+				if _method == .appleID { _signChoiceSection() }
+			}
+			.onAppear {
+				_extensions = AppExtensionScanner.extensions(in: app)
+				if let off = SignChoiceStore.extensionsOff(bundleId: app.identifier) { _extensionsOff = off }
+				// Remembered choice is pre-ticked on later visits, never on the first.
+				if _signChoice == nil, let last = SignChoiceStore.lastChoice(bundleId: app.identifier) {
+					if last != "cloud" || NotifyMethodExplainer.cloudSupported(bundleID: app.identifier) { _signChoice = last }
+				}
 			}
 			.safeAreaInset(edge: .bottom, spacing: 0) {
 				VStack(spacing: AssignTheme.Space.s) {
@@ -108,7 +141,7 @@ struct SigningView: View {
 						}
 					}
 					.buttonStyle(AssignPrimaryButtonStyle())
-					.disabled(_isSigning || (_method == .appleID && _appleID.signedInAppleID == nil) || (_method == .certificate && _selectedCert() == nil && _temporaryOptions.signingOption == .default))
+					.disabled(_isSigning || _needsChoice || (_method == .appleID && _appleID.signedInAppleID == nil) || (_method == .certificate && _selectedCert() == nil && _temporaryOptions.signingOption == .default))
 					Text(_footerLine)
 						.font(.caption)
 						.foregroundStyle(.secondary)
@@ -238,7 +271,6 @@ extension SigningView {
 					bindingValue: $_temporaryOptions.appName
 				)
 			}
-			if _method == .appleID && _target == .thisDevice { _notificationsRow() }
 			_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
 				SigningPropertiesView(
 					title: .localized("Identifier"),
@@ -322,21 +354,15 @@ extension SigningView {
 	}
 
 	@ViewBuilder
-	private func _notificationsRow() -> some View {
-		VStack(alignment: .leading, spacing: 4) {
-			Picker(selection: Binding(get: { _notifyMethod }, set: { _notifyMethod = $0; _notifyTouched = true; NotificationsManager.rememberChoice(bundleId: app.identifier, method: $0) })) {
-				Text(String.localized("Off")).tag("off")
-				Text(String.localized("Local")).tag("local")
-				Text(String.localized("Cloud")).tag("cloud")
-					.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
-			} label: {
-				Label(String.localized("Notifications"), systemImage: "bell.badge")
-			}
-			.pickerStyle(.menu)
-			NotifyMethodExplainer(method: _notifyMethod, bundleID: app.identifier)
-		}
-		.onAppear {
-			if !_notifyTouched { _notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier) }
+	private func _signChoiceSection() -> some View {
+		Section {
+			SignChoiceCards(bundleID: app.identifier, choice: $_signChoice, extensions: _extensions, extensionsOff: $_extensionsOff)
+				.listRowInsets(EdgeInsets())
+				.listRowBackground(Color.clear)
+		} header: {
+			Text(String.localized("Notifications & Extensions"))
+		} footer: {
+			Text(_signChoice == nil ? String.localized("Tick one to enable signing.") : String.localized("Assign remembers this choice for this app."))
 		}
 	}
 
@@ -423,15 +449,15 @@ extension SigningView {
 extension SigningView {
 	private func _primaryAction() {
 		_errorText = nil
+		_applySignChoice()
 		switch (_method, _target) {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {
 				AssignHaptics.tap()
-				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: _notifyMethod)
+				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: _notifyMethod, choiceLocked: true)
 			} else {
 				_isSigning = true
 				let chosen = _notifyMethod
-				NotificationsManager.rememberChoice(bundleId: app.identifier, method: chosen)
 				_appleID.signAndInstall(app, method: chosen) { error in
 					_isSigning = false
 					if let error {

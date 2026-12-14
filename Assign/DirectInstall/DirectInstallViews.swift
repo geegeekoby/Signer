@@ -26,6 +26,8 @@ struct DirectInstallJob: Identifiable {
 	var title: String
 	/// Notification method chosen for a Sign & Install (off/local/cloud).
 	var notifyMethod: String = "off"
+	/// True when the choice was already made on the Sign screen.
+	var choiceLocked: Bool = false
 }
 
 // MARK: - Setup overview (Settings › On-device install)
@@ -198,7 +200,7 @@ struct DirectInstallSheet: View {
 				ScrollView {
 					VStack(spacing: AssignTheme.Space.xl) {
 						_header()
-						if case .appleID = job.kind, !started { _notifyRow() }
+						if case .appleID = job.kind, !started, !job.choiceLocked { _notifyRow() }
 						if !manager.isReady && !started {
 							_setupCard()
 						}
@@ -237,6 +239,14 @@ struct DirectInstallSheet: View {
 			.toolbar {
 				ToolbarItem(placement: .cancellationAction) { Button(String.localized("Close")) { dismiss() } }
 			}
+			.onAppear {
+				if job.choiceLocked {
+					notifyMethod = job.notifyMethod
+				} else if case .appleID = job.kind {
+					// Started outside the Sign screen, so it keeps the usual extension stripping.
+					NormalSignPlan.shared.clear(bundleId: job.app?.identifier)
+				}
+			}
 			.sheet(item: $guideStart, onDismiss: { manager.refreshVPN() }) { item in
 				SetupGuideView(start: item.step)
 			}
@@ -260,7 +270,9 @@ struct DirectInstallSheet: View {
 		.padding(AssignTheme.Space.l)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.assignCardBackground()
-		.onAppear { notifyMethod = NotificationsManager.defaultMethod(bundleId: job.app?.identifier) }
+		.onAppear {
+			if !job.choiceLocked { notifyMethod = NotificationsManager.defaultMethod(bundleId: job.app?.identifier) }
+		}
 	}
 
 	@ViewBuilder private func _header() -> some View {

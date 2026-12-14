@@ -167,7 +167,7 @@ final class AppleIDManager: ObservableObject {
 
 	/// Returns a developer client that reuses the stored session tokens. Only when Apple reports the token
 	/// as expired does Assign sign in once more with the saved password; any failure there is reported, never retried.
-	private func developerClient() async throws -> (DeveloperServicesClient, StoredSession) {
+	func developerClient() async throws -> (DeveloperServicesClient, StoredSession) {
 		guard var stored = AppleIDKeychain.getCodable(StoredSession.self, "session") else { throw AppleIDError.notSignedIn }
 		var dev = DeveloperServicesClient(adsid: stored.gsa.adsid, xcodeToken: stored.xcodeToken)
 		do {
@@ -330,9 +330,9 @@ final class AppleIDManager: ObservableObject {
 				options.mergeEntitlements = false
 				options.appEntitlementsFile = nil
 				options.post_installAppAfterSigned = true
-				if identity.isFreeTeam {
-					// Each extension would need its own App ID (free accounts get 10 a week), so drop them.
-					options.removeFiles = Array(Set(options.removeFiles + AppleIDManager.freeTeamStrippedFolders))
+				let normal = applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
+				if normal, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
+					try await prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept)
 				}
 				if method == "cloud", let token = NotificationsManager.shared.token {
 					UserDefaults.standard.set(["base": NotificationsManager.shared.base, "token": token, "bundleId": original], forKey: "Assign.notify.pendingSign")

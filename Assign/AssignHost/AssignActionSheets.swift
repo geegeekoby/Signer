@@ -74,6 +74,7 @@ struct AppleIDSignSheet: View {
 				DirectInstallSheet(job: job)
 			}
 			.navigationTitle(String.localized("Apple ID Signing"))
+			.onAppear { NormalSignPlan.shared.clear(bundleId: app.identifier) }
 			.toolbar {
 				ToolbarItem(placement: .cancellationAction) {
 					Button(String.localized("Close")) { dismiss() }

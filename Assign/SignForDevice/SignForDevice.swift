@@ -26,7 +26,10 @@ extension AppleIDManager {
 		options.appIdentifier = identity.bundleIdentifier
 		options.signingOption = .default
 		options.post_installAppAfterSigned = false
-		if identity.isFreeTeam {
+		let normal = applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
+		if normal, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
+			try await prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept)
+		} else if identity.isFreeTeam {
 			// Each extension would need its own App ID (free accounts get 10 a week), so drop them.
 			options.removeFiles = Array(Set(options.removeFiles + ["PlugIns", "Extensions"]))
 		}
