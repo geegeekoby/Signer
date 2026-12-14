@@ -45,9 +45,9 @@ enum SetupStep: Int, CaseIterable, Identifiable {
 	func isDone(_ manager: DirectInstallManager, _ appleID: AppleIDManager) -> Bool {
 		switch self {
 		case .appleID: return appleID.signedInAppleID != nil
-		case .developerMode: return manager.developerModeConfirmed
+		case .developerMode: return manager.developerModeConfirmed || manager.setupComplete
 		case .pair: return manager.hasPairing
-		case .vpn: return manager.vpn.isReady
+		case .vpn: return manager.vpn.isReady || manager.setupComplete
 		}
 	}
 
