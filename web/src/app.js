@@ -31,7 +31,7 @@ $("pcb").onclick = async () => { $("pce").textContent = ""; try { await api("/ap
 
 // --- Notifications (apps registered from Assign installs) ---
 async function loadNotif() {
-  let d; try { d = await api('/api/notify'); } catch (e) { return; }
+  let d; try { d = await api('/api/notify'); } catch (e) { if ($('notifErr')) $('notifErr').textContent = "Couldn't load notifications: " + e.message; return; }
   const sub = $('notifSub'), subw = $('notifSubWeb');
   if (sub) sub.href = d.ntfyUrl; if (subw) subw.href = d.ntfyUrl;
   if ($('notifTopic')) $('notifTopic').textContent = d.topic;
@@ -58,8 +58,9 @@ async function loadNotif() {
   }
 }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+(function(){ const t = new URLSearchParams(location.search).get('ntfytest'); if (t && $('notifTe')) { $('notifTe').textContent = t === 'ok' ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; if ($('notifNtfy')) $('notifNtfy').scrollIntoView(); } })();
 if ($('notifCopy')) $('notifCopy').onclick = async function(){ const t = $('notifTopic').textContent; try { await navigator.clipboard.writeText(t); } catch(e){ const r=document.createRange(); r.selectNodeContents($('notifTopic')); const sl=getSelection(); sl.removeAllRanges(); sl.addRange(r); try{document.execCommand('copy');}catch(_){} } $('notifCopy').textContent='Copied'; setTimeout(function(){ $('notifCopy').textContent='Copy topic'; },1500); };
-if ($('notifTest')) $('notifTest').onclick = async function(){ $('notifTe').textContent='Sending\u2026'; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'test'})}); $('notifTe').textContent = r.ok ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; } catch(e){ $('notifTe').textContent = e.message; } };
+if ($('notifTest')) $('notifTest').onclick = async function(ev){ ev.preventDefault(); $('notifTe').textContent='Sending\u2026'; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'test'})}); $('notifTe').textContent = r.ok ? 'Sent. Check ntfy on your iPhone.' : 'ntfy did not accept it. Try again.'; } catch(e){ $('notifTe').textContent = e.message; } };
 if ($('notifPairBtn')) $('notifPairBtn').onclick = async function(){ $('notifErr').textContent=''; try { const r = await api('/api/notify',{method:'POST',body:JSON.stringify({action:'pair'})}); $('notifPairCode').textContent = r.code; } catch(e){ $('notifErr').textContent = e.message; } };
 
 refresh().catch((e) => { $("gate").classList.remove("hide"); $("pce").textContent = "Couldn't reach the server: " + e.message; }); } catch (e) { $("pce").textContent = e.message; } };

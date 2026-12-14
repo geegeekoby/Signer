@@ -12,6 +12,11 @@ function bearer(req: Request): string { return (req.headers.get("authorization")
 
 export async function GET(req: Request) {
   if (op(req) === "poll") return poll(req);
+  if (op(req) === "open") { // plain link from the page: works even if the page script didn't run
+    if (!isOwner(req)) return Response.redirect(new URL(req.url).origin + "/", 302);
+    const c = await loadCfg();
+    return new Response(null, { status: 302, headers: { Location: ntfyUrl(c.topic), "Cache-Control": "no-store" } });
+  }
   // Owner: list apps + ntfy info. Never return tokens/sessions.
   if (!isOwner(req)) return json({ error: "forbidden" }, 403);
   const c = await loadCfg();
@@ -27,8 +32,17 @@ export async function GET(req: Request) {
   });
 }
 
+async function testForm(req: Request) {
+  // "Send test notification" submitted as a plain HTML form (no JavaScript needed).
+  if (!isOwner(req)) return Response.redirect(new URL(req.url).origin + "/", 303);
+  const c = await loadCfg();
+  const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark" });
+  return new Response(null, { status: 303, headers: { Location: new URL(req.url).origin + "/?ntfytest=" + (ok ? "ok" : "fail") + "#notif", "Cache-Control": "no-store" } });
+}
+
 export async function POST(req: Request) {
   switch (op(req)) {
+    case "testform": return testForm(req);
     case "pair": return pair(req);
     case "register": return register(req);
     case "ingest": return ingest(req);
