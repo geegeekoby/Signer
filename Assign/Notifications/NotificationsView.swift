@@ -66,7 +66,8 @@ struct NotificationsView: View {
 						.foregroundStyle(.secondary)
 				}
 				ForEach(apps.apps) { app in
-					HStack {
+					VStack(alignment: .leading, spacing: 6) {
+						HStack {
 						VStack(alignment: .leading) {
 							Text(app.name)
 							Text(app.bundleIdentifier).font(.caption).foregroundStyle(.secondary)
@@ -85,9 +86,12 @@ struct NotificationsView: View {
 							Text(String.localized("Off")).tag("off")
 							Text(String.localized("Local")).tag("local")
 							Text(String.localized("Cloud")).tag("cloud")
+								.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.bundleIdentifier))
 						}
 						.pickerStyle(.menu)
 						.labelsHidden()
+					}
+					NotifyMethodExplainer(method: app.notify ?? "off", bundleID: app.bundleIdentifier)
 					}
 				}
 			} header: {
@@ -101,7 +105,8 @@ struct NotificationsView: View {
 						.foregroundStyle(.secondary)
 				}
 				ForEach(notify.signedApps) { app in
-					HStack {
+					VStack(alignment: .leading, spacing: 6) {
+						HStack {
 						VStack(alignment: .leading) {
 							Text(app.name)
 							Text(app.bundleId).font(.caption).foregroundStyle(.secondary)
@@ -114,9 +119,12 @@ struct NotificationsView: View {
 							Text(String.localized("Off")).tag("off")
 							Text(String.localized("Local")).tag("local")
 							Text(String.localized("Cloud")).tag("cloud")
+								.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.bundleId))
 						}
 						.pickerStyle(.menu)
 						.labelsHidden()
+					}
+					NotifyMethodExplainer(method: app.method, bundleID: app.bundleId)
 					}
 				}
 			} header: {

@@ -328,14 +328,12 @@ extension SigningView {
 				Text(String.localized("Off")).tag("off")
 				Text(String.localized("Local")).tag("local")
 				Text(String.localized("Cloud")).tag("cloud")
+					.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
 			} label: {
 				Label(String.localized("Notifications"), systemImage: "bell.badge")
 			}
 			.pickerStyle(.menu)
-			if _notifyMethod == "cloud" && !_notify.isPaired {
-				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
-					.font(.footnote).foregroundStyle(.secondary)
-			}
+			NotifyMethodExplainer(method: _notifyMethod, bundleID: app.identifier)
 		}
 		.onAppear {
 			if !_notifyTouched { _notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier) }

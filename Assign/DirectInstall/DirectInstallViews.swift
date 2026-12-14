@@ -250,14 +250,12 @@ struct DirectInstallSheet: View {
 				Text(String.localized("Off")).tag("off")
 				Text(String.localized("Local")).tag("local")
 				Text(String.localized("Cloud")).tag("cloud")
+					.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: job.app?.identifier))
 			} label: {
 				Label(String.localized("Notifications"), systemImage: "bell.badge")
 			}
 			.pickerStyle(.menu)
-			if notifyMethod == "cloud" && !NotificationsManager.shared.isPaired {
-				Text(String.localized("Assign isn't connected to Assign Web yet. Pair it in Settings › Notifications."))
-					.font(.footnote).foregroundStyle(.secondary)
-			}
+			NotifyMethodExplainer(method: notifyMethod, bundleID: job.app?.identifier)
 		}
 		.padding(AssignTheme.Space.l)
 		.frame(maxWidth: .infinity, alignment: .leading)
