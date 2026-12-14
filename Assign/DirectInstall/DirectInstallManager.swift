@@ -260,7 +260,10 @@ final class DirectInstallManager: ObservableObject {
 	// MARK: Sign with Apple ID + install
 	/// Signs a Library app with the signed-in Apple ID and installs it on this iPhone.
 	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel, notifyMethod: String = "off") async throws {
-		guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
+		guard var original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
+		// Updating or refreshing Assign must replace the copy that's installed, so sign it with exactly the
+		// running bundle ID (which may carry the team suffix), not the published IPA's plain ID.
+		if isAssign, let running = Bundle.main.bundleIdentifier, !running.isEmpty { original = running }
 		let appleID = AppleIDManager.shared
 		let identity = try await appleID.prepareIdentity(
 			originalBundleID: original,
@@ -367,16 +370,89 @@ final class DirectInstallManager: ObservableObject {
 			try fm.copyItem(at: Bundle.main.bundleURL, to: payload.appendingPathComponent("Assign.app"))
 			try Zip.zipFiles(paths: [payload], zipFilePath: ipa, password: nil, progress: nil)
 		}
-		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-			FR.handlePackageFile(ipa) { error in
-				if let error { cont.resume(throwing: error) } else { cont.resume() }
-			}
+		// The copy on this iPhone can have a different bundle ID from the published IPA: the Windows
+		// installer signs Assign as com.geegeekoby.assign.<TEAMID>. Remember what was in the Library
+		// before importing so the new copy can be found by its own record, whatever its identifier.
+		let known = Set(_allImported().compactMap { $0.uuid })
+		let started = Date()
+		let ipaIdentifier = Self._ipaBundleIdentifier(ipa)
+		let importError: Error? = await withCheckedContinuation { (cont: CheckedContinuation<Error?, Never>) in
+			FR.handlePackageFile(ipa) { error in cont.resume(returning: error) }
 		}
 		try? fm.removeItem(at: work)
-		guard let imported = _imported(uuid: nil, identifier: Bundle.main.bundleIdentifier ?? "") else {
+		if let importError { throw importError }
+		guard let imported = await _awaitImportedAssignCopy(notIn: known, since: started, ipaIdentifier: ipaIdentifier) else {
 			throw DirectInstallError.message(.localized("Couldn't add Assign's own copy to the Library."))
 		}
-		try await signWithAppleIDAndInstall(imported, isAssign: true, viewModel: viewModel)
+		do {
+			try await signWithAppleIDAndInstall(imported, isAssign: true, viewModel: viewModel)
+		} catch {
+			_removeImportedAssignCopies(Self._assignIdentifiers(ipaIdentifier: ipaIdentifier), keeping: nil)
+			throw error
+		}
+		// Keep the Library tidy: drop this copy and any earlier Assign copies left by updates or refreshes.
+		_removeImportedAssignCopies(Self._assignIdentifiers(ipaIdentifier: ipaIdentifier), keeping: nil)
+	}
+
+	/// Waits (up to ~5 s) for the Imported record the self-update import just created.
+	private func _awaitImportedAssignCopy(notIn known: Set<String>, since started: Date, ipaIdentifier: String?) async -> Imported? {
+		let ids = Self._assignIdentifiers(ipaIdentifier: ipaIdentifier)
+		for attempt in 0..<20 {
+			Storage.shared.container.viewContext.processPendingChanges()
+			let fresh = _allImported().filter { app in
+				guard let uuid = app.uuid else { return false }
+				return !known.contains(uuid)
+			}
+			// Prefer a new record whose identifier is Assign's (running ID, published ID, or either with a team suffix).
+			if let match = fresh.first(where: { app in
+				guard let id = app.identifier else { return false }
+				return ids.contains(id) || ids.contains(where: { id.hasPrefix($0 + ".") })
+			}) { return match }
+			// Otherwise the newest record created by this import.
+			if let newest = fresh.first(where: { ($0.date ?? .distantPast) >= started.addingTimeInterval(-5) }) ?? fresh.first {
+				return newest
+			}
+			if attempt < 19 { try? await Task.sleep(nanoseconds: 250_000_000) }
+		}
+		return nil
+	}
+
+	/// Bundle IDs that identify Assign: the running copy's and the published IPA's.
+	private static func _assignIdentifiers(ipaIdentifier: String?) -> Set<String> {
+		var ids: Set<String> = ["com.geegeekoby.assign"]
+		if let running = Bundle.main.bundleIdentifier, !running.isEmpty { ids.insert(running) }
+		if let ipaIdentifier, !ipaIdentifier.isEmpty { ids.insert(ipaIdentifier) }
+		return ids
+	}
+
+	/// Reads CFBundleIdentifier from Payload/*.app/Info.plist inside an IPA.
+	private static func _ipaBundleIdentifier(_ ipa: URL) -> String? {
+		let fm = FileManager.default
+		let dir = fm.temporaryDirectory.appendingPathComponent("AssignID_" + UUID().uuidString, isDirectory: true)
+		defer { try? fm.removeItem(at: dir) }
+		guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+			  (try? Zip.unzipFile(ipa, destination: dir, overwrite: true, password: nil, progress: nil)) != nil,
+			  let payload = try? fm.contentsOfDirectory(at: dir.appendingPathComponent("Payload"), includingPropertiesForKeys: nil),
+			  let app = payload.first(where: { $0.pathExtension == "app" }),
+			  let info = NSDictionary(contentsOf: app.appendingPathComponent("Info.plist")) as? [String: Any]
+		else { return nil }
+		return info["CFBundleIdentifier"] as? String
+	}
+
+	private func _allImported() -> [Imported] {
+		let request = NSFetchRequest<Imported>(entityName: "Imported")
+		request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+		return (try? Storage.shared.container.viewContext.fetch(request)) ?? []
+	}
+
+	/// Deletes imported Assign copies (and their files) from the Library, except the one kept.
+	private func _removeImportedAssignCopies(_ ids: Set<String>, keeping: String?) {
+		for app in _allImported() {
+			guard let id = app.identifier, app.uuid != keeping else { continue }
+			if ids.contains(id) || ids.contains(where: { id.hasPrefix($0 + ".") }) {
+				Storage.shared.deleteApp(for: app)
+			}
+		}
 	}
 
 	// MARK: Storage lookups
