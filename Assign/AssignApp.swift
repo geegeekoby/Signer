@@ -17,7 +17,7 @@ struct AssignApp: App {
 	let heartbeat = HeartbeatManager.shared
 	
 	@StateObject var downloadManager = DownloadManager.shared
-	@StateObject var updates = UpdateManager.shared
+	@StateObject var updates = AssignUpdater.shared
 	let storage = Storage.shared
 
 	init() {
@@ -36,14 +36,14 @@ struct AssignApp: App {
 					.onOpenURL(perform: _handleURL)
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
-			.sheet(isPresented: $updates.showPrompt, onDismiss: { UpdateManager.shared.promptDismissed() }) {
+			.sheet(isPresented: $updates.showPrompt, onDismiss: { AssignUpdater.shared.promptDismissed() }) {
 				UpdatePromptView()
 			}
 			.animation(.smooth, value: downloadManager.manualDownloads.description)
 			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
 				WireGuardLoopback.shared.ensureRunning()
 				Task { await AutoRefreshManager.shared.runOnForeground() }
-				Task { await UpdateManager.shared.checkIfDue() }
+				Task { await AssignUpdater.shared.checkIfDue() }
 			}
 			.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
 				AutoRefreshManager.shared.scheduleBackground()

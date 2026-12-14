@@ -1,5 +1,5 @@
 //
-//  UpdateManager.swift
+//  AssignUpdater.swift
 //  Assign (GPL-3.0-or-later)
 //
 //  Checks the published version.json on the "installer" release and offers an in-app update.
@@ -17,8 +17,8 @@ struct AssignRelease: Decodable, Equatable {
 }
 
 @MainActor
-final class UpdateManager: ObservableObject {
-	static let shared = UpdateManager()
+final class AssignUpdater: ObservableObject {
+	static let shared = AssignUpdater()
 
 	static let manifestURL = URL(string: "https://github.com/geegeekoby/Signer/releases/download/installer/version.json")!
 
@@ -110,7 +110,7 @@ final class UpdateManager: ObservableObject {
 
 // MARK: - Prompt
 struct UpdatePromptView: View {
-	@ObservedObject private var updates = UpdateManager.shared
+	@ObservedObject private var updates = AssignUpdater.shared
 	@ObservedObject private var manager = DirectInstallManager.shared
 	@ObservedObject private var appleID = AppleIDManager.shared
 
@@ -154,7 +154,7 @@ struct UpdatePromptView: View {
 
 // MARK: - Settings row
 struct UpdateCheckRow: View {
-	@ObservedObject private var updates = UpdateManager.shared
+	@ObservedObject private var updates = AssignUpdater.shared
 
 	var body: some View {
 		Button {
