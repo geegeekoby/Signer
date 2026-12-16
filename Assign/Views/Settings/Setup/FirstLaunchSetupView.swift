@@ -27,6 +27,8 @@ final class FirstLaunchSetup: ObservableObject {
 	@Published var isPresented = false
 	/// When set, the sheet only lists these steps (a step that stopped working after setup was finished).
 	@Published var onlySteps: [Step]? = nil
+	/// Finish later should last for this launch. onAppear runs again when the cover closes.
+	private var skippedThisLaunch = false
 
 	var completed: Bool {
 		get { UserDefaults.standard.bool(forKey: Self.completedKey) }
@@ -58,6 +60,7 @@ final class FirstLaunchSetup: ObservableObject {
 
 	/// Called on launch: first launch shows every step; after that only a required step that has stopped working.
 	func checkOnLaunch() {
+		if skippedThisLaunch { return }
 		if !completed {
 			onlySteps = nil
 			isPresented = true
@@ -74,8 +77,15 @@ final class FirstLaunchSetup: ObservableObject {
 
 	/// Settings › Setup: open the whole checklist again.
 	func openFromSettings() {
+		skippedThisLaunch = false
 		onlySteps = nil
 		isPresented = true
+	}
+
+	/// Dismiss for this launch. The next cold start asks again if setup still isn't finished.
+	func skipForNow() {
+		skippedThisLaunch = true
+		isPresented = false
 	}
 }
 
@@ -120,7 +130,10 @@ struct FirstLaunchSetupView: View {
 							.font(.footnote)
 							.foregroundStyle(.secondary)
 					}
-					Button(String.localized("Finish later")) { dismiss() }
+					Button(String.localized("Finish later")) {
+						setup.skipForNow()
+						dismiss()
+					}
 						.font(.footnote)
 						.frame(maxWidth: .infinity)
 				}

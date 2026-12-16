@@ -46,6 +46,7 @@ async function loadNotif() {
     if (m === 'cloud') {
       if (!a.cloudSupported) { state = 'Cloud only works with Instagram. Sign this app again with Local or Normal.'; warn = true; }
       else if (a.paused) state = 'Paused.';
+      else if (a.resting) { state = 'Instagram is rate-limiting. Checking pauses for a few minutes.'; warn = true; }
       else if (a.expired) { state = 'Instagram sign-in expired. Open Instagram (signed by Assign) once to reconnect.'; warn = true; }
       else if (!a.hasSession) { state = 'Waiting: open Instagram (signed by Assign) once so Assign Web can start checking.'; warn = true; }
       else state = 'Checked about once a minute. Alerts arrive through ntfy.';

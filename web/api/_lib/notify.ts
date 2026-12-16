@@ -1,7 +1,7 @@
 // Part of Assign (GPL-3.0-or-later). Cloud notifier: apps registered from Assign installs, pushed via ntfy.
 // All state is a single AES-256-GCM sealed Blob (SIGNER_SECRET). Nothing secret is ever logged or returned.
 import { seal, open, randomId, signToken, verifyToken } from "./crypto.js";
-import { put, head, del, BlobNotFoundError } from "@vercel/blob";
+import { put, head, del, BlobNotFoundError, BlobPreconditionFailedError } from "@vercel/blob";
 
 const KEY = "state/notify.bin";
 
@@ -28,7 +28,7 @@ export type AppRecord = {
 
 export type NotifyConfig = {
   topic: string;                                   // random ntfy topic (Cloud delivery)
-  pair?: { code: string; exp: number };            // pending pairing code for the Assign app
+  pair?: { code: string; exp: number };            // legacy field; new codes are their own blobs
   devices: Record<string, { pairedAt: number }>;   // legacy random deviceToken -> info (new tokens are signed)
   tokensRevokedAt?: number;                        // signed device tokens issued before this are refused
   apps: Record<string, AppRecord>;                 // bundleId -> record
@@ -37,13 +37,19 @@ export type NotifyConfig = {
 
 function freshTopic(): string { return "assign-" + randomId(16); }
 
+type ReadCfg = { cfg: NotifyConfig; created: boolean };
+
+function emptyCfg(): NotifyConfig {
+  return { topic: freshTopic(), devices: {}, apps: {}, seen: {} };
+}
+
 // Only a missing blob means "start fresh". Any other failure throws: saving a fresh config over a
-// read error would wipe the topic, paired devices and app list.
-export async function loadCfg(): Promise<NotifyConfig> {
+// read error would wipe the topic, paired devices and app list. `created` is an unsaved config.
+async function readCfg(): Promise<ReadCfg> {
   let url: string;
   try { url = (await head(KEY)).url; }
   catch (e) {
-    if (e instanceof BlobNotFoundError) return { topic: freshTopic(), devices: {}, apps: {}, seen: {} };
+    if (e instanceof BlobNotFoundError) return { cfg: emptyCfg(), created: true };
     throw e;
   }
   let lastErr: unknown;
@@ -54,10 +60,31 @@ export async function loadCfg(): Promise<NotifyConfig> {
       const c = open<NotifyConfig>(Buffer.from(await r.arrayBuffer()));
       if (!c.topic) c.topic = freshTopic();
       c.devices ||= {}; c.apps ||= {}; c.seen ||= {};
-      return c;
+      return { cfg: c, created: false };
     } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 300)); }
   }
   throw lastErr instanceof Error ? lastErr : new Error("Couldn't read notification settings");
+}
+
+export async function loadCfg(): Promise<NotifyConfig> {
+  return (await readCfg()).cfg;
+}
+
+// Persist a missing config without ever overwriting one that already exists. The page and a newly
+// paired phone must share one ntfy topic; a read that 404s must not replace a topic that is really there.
+export async function loadOrCreateCfg(): Promise<NotifyConfig> {
+  const { cfg, created } = await readCfg();
+  if (!created) return cfg;
+  try {
+    await put(KEY, seal(cfg), {
+      access: "public", addRandomSuffix: false, allowOverwrite: false,
+      cacheControlMaxAge: 0, contentType: "application/octet-stream",
+    });
+    return cfg;
+  } catch (e) {
+    if (e instanceof BlobPreconditionFailedError) return loadCfg();
+    throw e;
+  }
 }
 
 // --- Pairing codes: each code is its own blob, so the minute-by-minute poller saving the main
@@ -83,8 +110,10 @@ export async function takePairCode(code: string): Promise<boolean> {
     const r = await fetch(url + "?v=" + Math.random().toString(16).slice(2), { cache: "no-store", signal: AbortSignal.timeout(10000) });
     if (!r.ok) return false;
     const p = open<{ code: string; exp: number }>(Buffer.from(await r.arrayBuffer()));
-    try { await del(url); } catch {}
-    return p.code === code && p.exp > Date.now();
+    const ok = p.code === code && p.exp > Date.now();
+    // Use the pathname. del(url) is the CDN address, and an expired code should not stay redeemable.
+    if (ok || p.exp <= Date.now()) { try { await del(pairKey(code)); } catch {} }
+    return ok;
   } catch { return false; }
 }
 

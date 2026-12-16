@@ -2,7 +2,7 @@
 // Dispatch by ?op=  :  (none)=owner, pair/register/ingest=device, poll=cron. Nothing secret is logged or returned.
 import { json, isOwner } from "./_lib/http.js";
 import {
-  loadCfg, saveCfg, ntfyUrl, ntfyDeepLink, pushNtfy, pollInstagram, isCloudSupported, canonMethod,
+  loadCfg, loadOrCreateCfg, saveCfg, ntfyUrl, ntfyDeepLink, pushNtfy, pollInstagram, isCloudSupported, canonMethod,
   newPairCode, normaliseCode, savePairCode, takePairCode, newDeviceToken, isDevice,
 } from "./_lib/notify.js";
 import { errMsg } from "./_lib/http.js";
@@ -16,20 +16,24 @@ export async function GET(req: Request) {
   if (op(req) === "poll") return poll(req);
   if (op(req) === "open") { // plain link from the page: works even if the page script didn't run
     if (!isOwner(req)) return Response.redirect(new URL(req.url).origin + "/", 302);
-    const c = await loadCfg();
+    const c = await loadOrCreateCfg();
     return new Response(null, { status: 302, headers: { Location: ntfyUrl(c.topic), "Cache-Control": "no-store" } });
   }
   // Owner: list apps + ntfy info. Never return tokens/sessions.
   if (!isOwner(req)) return json({ error: "forbidden" }, 403);
-  let c; try { c = await loadCfg(); } catch (e) { return json({ error: "Couldn't read notification settings (" + errMsg(e) + "). Reload in a moment." }, 503); }
+  let c; try { c = await loadOrCreateCfg(); } catch (e) { return json({ error: "Couldn't read notification settings (" + errMsg(e) + "). Reload in a moment." }, 503); }
   return json({
     topic: c.topic, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic),
     devices: Object.keys(c.devices).length,
-    apps: Object.values(c.apps).sort((a, b) => b.updatedAt - a.updatedAt).map(a => ({
-      bundleId: a.bundleId, name: a.name || a.bundleId, method: canonMethod(a.method),
-      cloudSupported: isCloudSupported(a.bundleId), hasSession: !!(a.sessionid || a.bearer), expired: !!a.expired,
-      paused: !!(a.backoffUntil && a.backoffUntil > Date.now()), sessionAt: a.sessionAt || null,
-    })),
+    apps: Object.values(c.apps).sort((a, b) => b.updatedAt - a.updatedAt).map(a => {
+      const backoffMs = a.backoffUntil ? a.backoffUntil - Date.now() : 0;
+      return {
+        bundleId: a.bundleId, name: a.name || a.bundleId, method: canonMethod(a.method),
+        cloudSupported: isCloudSupported(a.bundleId), hasSession: !!(a.sessionid || a.bearer), expired: !!a.expired,
+        // A year-long backoff is the owner's Pause. A few minutes is Instagram rate-limiting.
+        paused: backoffMs > 86400e3, resting: backoffMs > 0 && backoffMs <= 86400e3, sessionAt: a.sessionAt || null,
+      };
+    }),
   });
 }
 
@@ -101,11 +105,13 @@ async function ownerAction(req: Request) {
 async function pair(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { code?: string };
   const code = normaliseCode(body.code);
+  // Read (and, the first time, save) the topic BEFORE using up the code. A failed read used to
+  // burn a valid code and then tell the phone to try again with that same code.
+  let c; try { c = await loadOrCreateCfg(); } catch (e) { return json({ error: "Assign Web couldn't read its settings (" + errMsg(e) + "). Try again." }, 503); }
   if (!(await takePairCode(code))) {
     await new Promise(r => setTimeout(r, 800));
     return json({ error: "That code isn't valid or has expired. Show a new code in Assign Web and enter it within 10 minutes." }, 401);
   }
-  let c; try { c = await loadCfg(); } catch (e) { return json({ error: "Assign Web couldn't read its settings (" + errMsg(e) + "). Try again." }, 503); }
   const token = newDeviceToken(); // signed: nothing to store, so a concurrent save can't lose it
   return json({ token, ntfyTopic: c.topic, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic), ingestUrl: new URL("/api/notify?op=ingest", req.url).toString(), registerUrl: new URL("/api/notify?op=register", req.url).toString() });
 }
@@ -194,14 +200,24 @@ async function poll(req: Request) {
   }
   if (changed) {
     // Merge into a fresh read so a save here doesn't undo anything the owner or app changed meanwhile.
-    let fresh = c; try { fresh = await loadCfg(); } catch {}
+    // A 404 comes back as a brand-new empty topic; saving that would wipe the list, so keep this copy.
+    let fresh = c;
+    try {
+      const next = await loadCfg();
+      const wiped = next.topic !== c.topic && Object.keys(next.apps).length === 0 && Object.keys(c.apps).length > 0;
+      if (!wiped) fresh = next;
+    } catch { /* keep c */ }
     if (fresh !== c) {
       for (const [id, a] of Object.entries(c.apps)) {
         const f = fresh.apps[id]; if (!f) continue;
         f.expired = a.expired; f.expiredNotified = a.expiredNotified; f.backoffNotified = a.backoffNotified;
         if (!(f.backoffUntil && f.backoffUntil - Date.now() > 86400e3)) f.backoffUntil = a.backoffUntil; // keep an owner pause
       }
-      for (const [id, ts] of Object.entries(c.seen)) fresh.seen[id] = Math.max(fresh.seen[id] ?? 0, ts);
+      for (const [id, ts] of Object.entries(c.seen)) {
+        // A missing key was deleted on purpose (a new Instagram session re-baselines). Don't put it back.
+        if (fresh.seen[id] == null) continue;
+        fresh.seen[id] = Math.max(fresh.seen[id], ts);
+      }
     }
     await saveCfg(fresh);
   }

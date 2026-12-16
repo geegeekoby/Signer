@@ -79,8 +79,9 @@ final class DirectInstallManager: ObservableObject {
 	func noteInstallFailure(_ raw: String) {
 		let e = raw.lowercased()
 		let pairing = e.contains("invalidhost") || e.contains("pairing") || e.contains("pair record") || e.contains("could not open afc") || ((e.contains("brokenpipe") || e.contains("broken pipe")) && e.contains("secure session"))
-		let devMode = e.contains("developer mode") || e.contains("developermode")
-		let tunnel = e.contains("brokenpipe") || e.contains("broken pipe") || e.contains("afc") || e.contains("timed out") || e.contains("could not connect")
+		// "Developer Mode is still enabled" is a checklist line on a connection error, not a detection that it is off.
+		let devMode = e.contains("developermodenotenabled") || e.contains("developer mode is off")
+		let tunnel = e.contains("brokenpipe") || e.contains("broken pipe") || e.contains("afc") || e.contains("timed out") || e.contains("operation timeout") || e.contains("couldn't open a connection") || e.contains("could not connect")
 		if devMode { developerModeConfirmed = false }
 		if pairing || devMode || tunnel { setupComplete = false; objectWillChange.send() }
 	}

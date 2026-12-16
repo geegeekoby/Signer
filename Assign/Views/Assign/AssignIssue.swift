@@ -57,9 +57,15 @@ struct AssignIssue: Equatable {
 			title = .localized("Pairing needs redoing")
 			cause = .localized("iOS didn't accept Assign's pairing.")
 			fix = .setup
-		} else if e.contains("developer mode") || e.contains("developermode") {
+		} else if e.contains("developermodenotenabled") || e.contains("developer mode is off") {
 			title = .localized("Developer Mode is off")
 			cause = .localized("iOS only accepts these installs with Developer Mode on.")
+			fix = .setup
+		} else if e.contains("couldn't open a connection") || e.contains("operation timeout") {
+			// tunnelFailed mentions Developer Mode as something to check. That is not a report that it is off.
+			// "connect: Operation timeout" (idevice 16) is a connection failure.
+			title = .localized("Couldn't reach this iPhone")
+			cause = .localized("The connection timed out. Check the loopback VPN is on and Developer Mode is still enabled. If you reset or re-paired the phone, pair Assign again.")
 			fix = .setup
 		} else if e.contains("10.7.0.1") || e.contains("lockdown") || e.contains("connection refused") || e.contains("timed out") || e.contains("vpn") || e.contains("tunnel") {
 			title = .localized("Can't reach this iPhone")
