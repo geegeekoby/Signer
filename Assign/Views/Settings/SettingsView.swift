@@ -16,6 +16,8 @@ import IDeviceSwift
 struct SettingsView: View {
 	@Environment(\.dismiss) private var dismiss
 	@State private var _currentIcon: String? = UIApplication.shared.alternateIconName
+	@ObservedObject private var _setup = FirstLaunchSetup.shared
+	@State private var _showSetup = false
 	
 	// MARK: Body
 	var body: some View {
@@ -23,30 +25,50 @@ struct SettingsView: View {
 			Form {
 				_header()
 				
-				NBSection(.localized("Signing")) {
+				NBSection(.localized("Setup")) {
+					Button {
+						AssignHaptics.tap()
+						_setup.onlySteps = nil
+						_showSetup = true
+					} label: {
+						_label(.localized("Setup checklist"), "checklist", tint: AssignTheme.success)
+					}
+				}
+
+				// Each feature's settings live together.
+				NBSection(.localized("Apple ID & Signing")) {
+					NavigationLink(destination: AppleIDView()) {
+						_label(.localized("Apple ID & App IDs"), "person.crop.circle.fill")
+					}
 					NavigationLink(destination: CertificatesView()) {
 						_label(.localized("Certificates"), "person.text.rectangle.fill")
-					}
-					NavigationLink(destination: AppleIDView()) {
-						_label(.localized("Apple ID"), "person.crop.circle.fill")
 					}
 					NavigationLink(destination: ConfigurationView()) {
 						_label(.localized("Signing Defaults"), "signature")
 					}
 				}
 				
-				NBSection(.localized("Installing")) {
-					NavigationLink(destination: NotificationsView()) {
-						_label(.localized("Notifications"), "bell.badge.fill")
-					}
+				NBSection(.localized("Installing on this iPhone")) {
 					NavigationLink(destination: DirectInstallSetupView()) {
-						_label(.localized("On-device install"), "iphone.and.arrow.forward")
+						_label(.localized("Install Setup & Refresh"), "iphone.and.arrow.forward")
 					}
 					NavigationLink(destination: InstallationView()) {
-						_label(.localized("Install Method"), "arrow.down.app.fill")
+						_label(.localized("Pairing & VPN"), "network")
 					}
 					NavigationLink(destination: ShieldView()) {
 						_label(.localized("Assign Shield"), "checkmark.shield.fill", tint: AssignTheme.info)
+					}
+				}
+
+				NBSection(.localized("Notifications")) {
+					NavigationLink(destination: NotificationsView()) {
+						_label(.localized("Notifications & Assign Web"), "bell.badge.fill")
+					}
+				}
+
+				NBSection(.localized("Run in Assign")) {
+					NavigationLink(destination: AssignAppsView()) {
+						_label(.localized("Assign Apps"), "play.rectangle.fill")
 					}
 				}
 				
@@ -75,6 +97,7 @@ struct SettingsView: View {
 					}
 				}
 			}
+			.sheet(isPresented: $_showSetup) { FirstLaunchSetupView() }
 		}
 	}
 }

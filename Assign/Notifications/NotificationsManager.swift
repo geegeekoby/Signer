@@ -63,7 +63,7 @@ final class NotificationsManager: ObservableObject {
 	}
 
 	/// Default choice for the Notifications picker: the app's last choice if there is one, otherwise Cloud for
-	/// Instagram when Assign is paired with Assign Web, otherwise Off.
+	/// Instagram when Assign is paired with Assign Web, otherwise Normal ("off").
 	static func defaultMethod(bundleId: String?) -> String {
 		if let last = lastChoice(bundleId: bundleId) { return last }
 		let paired = NotificationsManager.shared.isPaired
@@ -112,10 +112,15 @@ final class NotificationsManager: ObservableObject {
 		var req = URLRequest(url: url)
 		req.httpMethod = "POST"
 		req.setValue("application/json", forHTTPHeaderField: "content-type")
-		req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code])
-		let (data, resp) = try await URLSession.shared.data(for: req)
+		// Codes are shown as "ABCD EFGH"; send only the letters and digits.
+		let clean = code.uppercased().filter { $0.isLetter || $0.isNumber }
+		req.httpBody = try JSONSerialization.data(withJSONObject: ["code": clean])
+		let data: Data, resp: URLResponse
+		do { (data, resp) = try await URLSession.shared.data(for: req) }
+		catch { throw NSError(domain: "Assign", code: 2, userInfo: [NSLocalizedDescriptionKey: String.localized("Couldn't reach Assign Web: ") + error.localizedDescription]) }
 		guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-			throw NSError(domain: "Assign", code: 1, userInfo: [NSLocalizedDescriptionKey: "Pairing failed. Check the code — it expires after 10 minutes."])
+			let server = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
+			throw NSError(domain: "Assign", code: 1, userInfo: [NSLocalizedDescriptionKey: server ?? String.localized("Pairing failed. Show a new code in Assign Web and enter it within 10 minutes.")])
 		}
 		let pr = try JSONDecoder().decode(PairResponse.self, from: data)
 		d.set(pr.token, forKey: tokenKey)

@@ -12,56 +12,67 @@ input{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid #
 button,.btn{display:block;width:100%;text-align:center;text-decoration:none;font:600 16px -apple-system,system-ui;padding:13px;border-radius:12px;border:0;background:var(--acc);color:#fff;margin-top:8px}
 button.sec{background:#8883;color:var(--fg)}button:disabled{opacity:.5}.mut{color:var(--mut);font-size:14px}.err{color:var(--bad);font-size:14px}.okc{color:var(--ok)}
 .shield{border:1px solid #1fb6a655}.shield h2 .n{background:#1fb6a6}details{margin-top:8px}summary{cursor:pointer;color:var(--mut);font-size:14px}ol.st{margin:8px 0 0;padding-left:20px;font-size:14px}ol.st li{margin:4px 0}.hide{display:none}progress{width:100%}
+.fg{color:var(--fg)}.center{text-align:center}.list{margin-top:10px}.sub{margin-top:14px;padding-top:12px;border-top:1px solid #8882}.sub h3{margin:0 0 6px;font-size:16px}
+.code{font-size:30px;font-weight:800;text-align:center;letter-spacing:6px;margin:12px 0 2px;color:var(--ok);font-family:ui-monospace,Menlo,monospace}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}.row code{font-size:15px;font-weight:700;word-break:break-all;user-select:all;flex:1;min-width:160px}
+button.small{width:auto;margin:0;padding:8px 12px;font-size:14px}.app{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #8882}.app:last-child{border-bottom:0}
+.app .nm{flex:1;min-width:0}.app .nm b{display:block}.bid{color:var(--mut);font-size:13px;word-break:break-all}
+.badge{display:inline-block;font:600 12px -apple-system,system-ui;padding:3px 8px;border-radius:8px;background:#8883;margin-top:4px}.badge.cloud{background:#0a84ff26;color:var(--acc)}.badge.local{background:#30a14e26;color:var(--ok)}
+.state{font-size:13px;margin-top:4px;color:var(--mut)}.state.warn{color:#d97706}.acts{display:flex;flex-direction:column;gap:6px}
+details.card>summary{list-style:none}details.card>summary::-webkit-details-marker{display:none}summary.big{font:600 17px -apple-system,system-ui;color:var(--fg)}summary.big::after{content:" ›";color:var(--mut)}details[open]>summary.big::after{content:" ⌄"}
+.step{margin-top:14px;padding-top:12px;border-top:1px solid #8882}.step h2{font-size:16px;margin:0 0 6px;display:flex;gap:8px;align-items:center}
 </style></head><body>
-<h1>Assign Web</h1><p class="sub">Sign an IPA with your Apple ID and install it from Safari.</p>
+<h1>Assign Web</h1><p class="sub">Assign's companion page: connect the app, get Cloud notifications and block revokes.</p>
 
 <div id="gate" class="card"><h2>Owner passcode</h2>
 <input id="pc" type="password" autocomplete="current-password" placeholder="Passcode"><button id="pcb">Unlock</button><div id="pce" class="err"></div><noscript><div class="err">JavaScript is turned off, so this page can't work. Turn it on in Settings → Safari → Advanced.</div></noscript></div>
 
 <div id="app" class="hide">
-<div id="s1" class="card"><h2><span class="n">1</span>This iPhone</h2><div id="dev" class="mut"></div>
-<a class="btn" id="udidlink" href="#">Install device-ID profile</a>
-<div class="mut">Safari downloads a profile. Open Settings → Profile Downloaded → Install. It only reads the UDID and installs nothing; you come back here after.</div></div>
+<div id="pairCard" class="card"><h2><span class="n">1</span>Connect the Assign app</h2>
+<div class="mut fg">Links Assign on your iPhone to this page, so the apps you sign with <b>Cloud</b> can send their notifications through here. Do this once.</div>
+<button id="notifPairBtn">Show pairing code</button>
+<div id="notifPairCode" class="code hide"></div><div id="notifPairExp" class="mut center"></div>
+<ol class="st"><li>Open <b>Assign</b> › Settings › <b>Notifications</b>.</li><li>Type the code under <b>Assign Web</b> and tap <b>Connect</b>.</li></ol></div>
 
-<div id="s2" class="card"><h2><span class="n">2</span>Apple ID</h2><div id="ai" class="mut"></div>
+<div id="notif" class="card"><h2><span class="n">2</span>Notifications</h2>
+<div class="mut fg">Apps you sign with Assign show up here. How each one notifies is picked on Assign's Sign screen: <b>Local</b> (on this iPhone), <b>Cloud</b> (pushed through ntfy, Instagram only) or <b>Normal</b> (the app's own extensions, no Assign alerts). To change it, sign the app again in Assign.</div>
+<div id="notifList" class="list">Loading…</div>
+<div id="notifErr" class="err"></div>
+<div id="notifNtfy" class="sub"><h3>ntfy for Cloud apps</h3>
+<ol class="st"><li>Install <b>ntfy</b> from the App Store and allow notifications.</li>
+<li>Tap <b>Subscribe in ntfy</b>. If ntfy doesn't open the topic, tap <b>Copy topic</b>, open ntfy, tap <b>+</b> and paste it.</li></ol>
+<a class="btn" id="notifSub" href="/api/notify?op=open" target="_blank" rel="noopener">Subscribe in ntfy</a>
+<div class="row"><code id="notifTopic"></code><button id="notifCopy" class="sec small" type="button">Copy topic</button></div>
+<form method="post" action="/api/notify?op=testform" id="notifTestForm" style="margin:0"><button id="notifTest" type="submit" class="sec">Send test notification</button></form><div id="notifTe" class="mut" style="font-weight:600"></div></div></div>
+
+<details id="signCard" class="card"><summary class="big">Sign an IPA <span class="mut">(download only)</span></summary>
+<div class="mut fg" style="margin-top:8px">Signs an IPA with your Apple ID for this iPhone and gives you the signed file. Install it with Assign. Installing straight from Safari doesn't work on iOS 27 with a free Apple ID, so it isn't offered.</div>
+<div id="s1" class="step"><h2><span class="n">a</span>This iPhone</h2><div id="dev" class="mut"></div>
+<a class="btn" id="udidlink" href="#">Install device-ID profile</a>
+<div class="mut">Settings › Profile Downloaded › Install. It only reads the UDID and installs nothing; you come back here after.</div></div>
+<div id="s2" class="step"><h2><span class="n">b</span>Apple ID</h2><div id="ai" class="mut"></div>
 <div id="af"><input id="aid" type="email" autocomplete="username" placeholder="Apple ID email"><input id="apw" type="password" autocomplete="current-password" placeholder="Password">
 <div id="tf" class="hide"><div class="mut" id="tfm"></div><input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code"><div id="phones"></div></div>
 <button id="ab">Sign in</button></div><button id="lo" class="sec hide">Sign out of Apple ID</button><div id="ae" class="err"></div>
-<div class="mut">Your password goes from this page to Apple through the Assign server and is never stored. Use a spare Apple ID if you can.</div></div>
-
-<div id="s3" class="card"><h2><span class="n">3</span>Sign &amp; install</h2>
-<label class="mut" style="display:block;margin-bottom:8px"><input id="tst" type="checkbox"> Test with a tiny hello-world app instead of my IPA (no upload; bundle ID com.geegeekoby.assigntest)</label>
+<div class="mut">Your password goes from this page to Apple through the Assign server and is never stored.</div></div>
+<div id="s3" class="step"><h2><span class="n">c</span>IPA</h2>
 <input id="ipa" type="file" accept=".ipa,application/octet-stream"><div id="meta" class="mut"></div>
 <progress id="pr" class="hide" max="100" value="0"></progress><button id="sb" disabled>Upload &amp; sign</button>
-<div id="st" class="mut"></div><a id="inst" class="btn hide" href="#">Install</a><a id="inst2" class="sec btn hide" href="#">Install (own-domain route)</a><a id="dl" class="sec btn hide" href="#" download>Download signed IPA</a><div id="hint" class="mut hide"></div><div id="se" class="err"></div></div>
-<div id="notif" class="card"><h2><span class="n">&#128276;</span>Notifications</h2>
-<div class="mut" style="color:var(--fg)">Apps you sign &amp; install with Assign appear here. Pick how each one notifies you. <b>Cloud</b> pushes to your lock screen through the free ntfy app; <b>Local</b> uses on-device notifications only.</div>
-<div id="notifList" class="mut" style="margin-top:10px">Loading…</div>
-<div id="notifNtfy" style="margin-top:14px;padding-top:12px;border-top:1px solid #8882"><h3 style="margin:0 0 6px;font-size:16px">Set up ntfy for Cloud apps</h3>
-<ol class="st"><li>Install <b>ntfy</b> from the App Store and allow notifications.</li>
-<li>Tap <b>Subscribe in ntfy</b> below. If ntfy doesn't open the topic, tap <b>Copy topic</b>, open ntfy, tap <b>+</b> and paste it.</li></ol>
-<a class="btn" id="notifSub" href="/api/notify?op=open" target="_blank" rel="noopener" style="display:block;text-align:center;font-size:18px;padding:14px;margin-top:10px">Subscribe in ntfy</a>
-<div class="mut" style="margin-top:10px">Your topic</div>
-<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><code id="notifTopic" style="font-size:15px;font-weight:700;word-break:break-all;user-select:all;flex:1;min-width:160px"></code><button id="notifCopy" class="sec" type="button">Copy topic</button></div>
-<a class="btn sec" id="notifSubWeb" href="/api/notify?op=open" target="_blank" rel="noopener" style="margin-top:8px">Open topic on ntfy.sh</a>
-<form method="post" action="/api/notify?op=testform" id="notifTestForm" style="margin:0"><button id="notifTest" type="submit" class="sec" style="margin-top:8px">Send test notification</button></form><div id="notifTe" class="mut" style="font-weight:600"></div></div>
-<details id="notifPair"><summary>Connect the Assign app</summary>
-<div class="mut" style="margin-top:6px">In Assign on your iPhone, open Settings &rarr; Notifications &rarr; Connect, and enter this code. It lets the apps Assign installs register here and send their notifications.</div>
-<button id="notifPairBtn" class="sec">Show pairing code</button><div id="notifPairCode" class="okc" style="font-size:22px;font-weight:700;text-align:center;letter-spacing:3px"></div></details>
-<div id="notifErr" class="err"></div></div>
-<button id="out" class="sec">Lock this page</button>
+<div id="st" class="mut"></div><a id="dl" class="btn hide" href="#" download>Download signed IPA</a><div id="hint" class="mut hide"></div><div id="se" class="err"></div></div>
+</details>
 </div>
 
 <div id="shield" class="card shield"><h2><span class="n">&#9701;</span>Assign Shield</h2>
-<div class="mut" style="color:var(--fg)">Stops your iPhone asking Apple whether your signed apps have been revoked. No passcode needed: it's a DNS profile, and it works on its own.</div>
-<a class="btn" href="/shield.mobileconfig">Install Shield (block revokes)</a>
+<div class="mut fg">Stops your iPhone asking Apple whether your signed apps have been revoked. No passcode needed: it's a DNS profile and works on its own.</div>
+<a class="btn" href="/shield.mobileconfig">Install Shield</a>
 <ol class="st"><li>Tap the button, then Allow when Safari asks to download a profile.</li>
 <li>Open Settings and tap <b>Profile Downloaded</b>, then <b>Install</b>.</li>
-<li>Go to Settings &rarr; General &rarr; <b>VPN &amp; Device Management</b> &rarr; <b>DNS</b> and make sure <b>Assign Shield</b> is selected and on.</li></ol>
-<div class="mut" style="margin-top:8px">It only blocks Apple's certificate-check servers. App Store, iCloud and Apple ID sign-in carry on as normal. iOS shows "Not Signed" because the profile isn't signed with a certificate; that's expected. If a brand-new app won't open, switch Shield off for a moment, open the app once, then switch it back on.</div>
-<details><summary>Also hold iOS updates</summary><div class="mut" style="margin-top:6px">This version does everything above and also hides iOS update checks. Pick one profile only, since iOS uses one DNS setting at a time.</div>
+<li>Settings › General › <b>VPN &amp; Device Management</b> › <b>DNS</b>: make sure <b>Assign Shield</b> is selected.</li></ol>
+<div class="mut" style="margin-top:8px">It only blocks Apple's certificate-check servers. iOS shows "Not Signed" because the profile isn't signed with a certificate; that's expected. If a brand-new app won't open, switch Shield off for a moment, open the app once, then switch it back on.</div>
+<details><summary>Also hold iOS updates</summary><div class="mut" style="margin-top:6px">Does everything above and also hides iOS update checks. Install one Shield profile only, since iOS uses one DNS setting at a time.</div>
 <a class="btn sec" href="/shield-updates.mobileconfig">Install Shield + hold updates</a></details></div>
+<button id="out" class="sec hide">Lock this page</button>
 
 
-<script src="/app.js?v=3fcf3a9cb076" defer onerror="document.getElementById('pce').textContent='The page script failed to load. Reload the page.'"></script>
+<script src="/app.js?v=567f17e2d53f" defer onerror="document.getElementById('pce').textContent='The page script failed to load. Reload the page.'"></script>
 </body></html>

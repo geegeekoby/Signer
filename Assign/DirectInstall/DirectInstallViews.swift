@@ -257,7 +257,7 @@ struct DirectInstallSheet: View {
 	@ViewBuilder private func _notifyRow() -> some View {
 		VStack(alignment: .leading, spacing: AssignTheme.Space.xs) {
 			Picker(selection: $notifyMethod) {
-				Text(String.localized("Off")).tag("off")
+				Text(String.localized("Normal")).tag("off")
 				Text(String.localized("Local")).tag("local")
 				Text(String.localized("Cloud")).tag("cloud")
 					.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: job.app?.identifier))

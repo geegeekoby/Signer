@@ -29,7 +29,7 @@ struct InstallPreviewView: View {
 		VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
 			Text(String.localized("Notifications")).font(AssignFont.label)
 			Picker(String.localized("Notifications"), selection: $_notifyMethod) {
-				Text(String.localized("Off")).tag("off")
+				Text(String.localized("Normal")).tag("off")
 				Text(String.localized("Local")).tag("local")
 				Text(String.localized("Cloud")).tag("cloud")
 					.disabled(!NotifyMethodExplainer.cloudSupported(bundleID: app.identifier))
@@ -148,9 +148,17 @@ struct InstallPreviewView: View {
 		}
 		.onAppear {
 			guard !isSharing else { _install(); return }
-			_notifyMethod = NotificationsManager.defaultMethod(bundleId: app.identifier)
-			NormalSignPlan.shared.clear(bundleId: app.identifier)
-			_awaitingNotifyChoice = true
+			// How the app notifies was picked on the Sign screen (Local / Cloud / Normal cards) when it was
+			// signed, so installing it doesn't ask again.
+			switch SignChoiceStore.lastChoice(bundleId: app.identifier) {
+			case "local": _notifyMethod = "local"
+			case "cloud": _notifyMethod = "cloud"
+			case "normal": _notifyMethod = "off"
+			default: _notifyMethod = NotificationsManager.lastChoice(bundleId: app.identifier) ?? "off"
+			}
+			_notifyConfirmed = true
+			_applyNotifyChoice()
+			_install()
 		}
 		
 		#if !targetEnvironment(macCatalyst)

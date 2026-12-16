@@ -18,11 +18,14 @@ struct AssignApp: App {
 	
 	@StateObject var downloadManager = DownloadManager.shared
 	@StateObject var updates = AssignUpdater.shared
+	@StateObject var firstSetup = FirstLaunchSetup.shared
 	let storage = Storage.shared
 
 	init() {
 		// On-device (IDevice) install is the default: web (itms-services) installs of free Apple ID apps don't work on iOS 27.
 		UserDefaults.standard.register(defaults: ["Assign.installationMethod": 1])
+		// The Server (itms-services) type is no longer offered, so move anyone still on it to idevice.
+		if UserDefaults.standard.integer(forKey: "Assign.installationMethod") != 1 { UserDefaults.standard.set(1, forKey: "Assign.installationMethod") }
 	}
 	
 	var body: some Scene {
@@ -34,6 +37,8 @@ struct AssignApp: App {
 				VariedTabbarView()
 					.environment(\.managedObjectContext, storage.context)
 					.onOpenURL(perform: _handleURL)
+					.fullScreenCover(isPresented: $firstSetup.isPresented) { FirstLaunchSetupView() }
+					.onAppear { FirstLaunchSetup.shared.checkOnLaunch() }
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
 			.sheet(isPresented: $updates.showPrompt, onDismiss: { AssignUpdater.shared.promptDismissed() }) {

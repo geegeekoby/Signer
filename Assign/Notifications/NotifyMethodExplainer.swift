@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// Short explanation of the selected Notifications option (Off / Local / Cloud).
+/// Short explanation of the selected Notifications option (Normal / Local / Cloud).
 /// Shared by every screen that shows the picker so the wording is the same everywhere.
 struct NotifyMethodExplainer: View {
 	let method: String
@@ -47,7 +47,7 @@ struct NotifyMethodExplainer: View {
 		case "local":
 			return "The app checks while it's running and shows alerts straight on this iPhone. Nothing goes through a server and no ntfy is needed. iOS pauses apps soon after you leave them, so you'll only get alerts while it's open or just closed."
 		default:
-			return "No notifications. Best for apps that don't need them, like YouTube. Keeps the app's login off the server."
+			return "Normal: no Assign notifications. The app keeps whatever extensions you choose on the Sign screen and nothing goes through a server."
 		}
 	}
 }

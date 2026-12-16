@@ -1,10 +1,11 @@
 // Owner Notifications control + device/dylib/cron endpoints, all in one function (Hobby 12-function limit).
 // Dispatch by ?op=  :  (none)=owner, pair/register/ingest=device, poll=cron. Nothing secret is logged or returned.
 import { json, isOwner } from "./_lib/http.js";
-import { randomId } from "./_lib/crypto.js";
 import {
-  loadCfg, saveCfg, ntfyUrl, ntfyDeepLink, pushNtfy, pollInstagram, CLOUD_SUPPORTED,
+  loadCfg, loadOrCreateCfg, saveCfg, ntfyUrl, ntfyDeepLink, pushNtfy, pollInstagram, isCloudSupported, canonMethod,
+  newPairCode, normaliseCode, savePairCode, takePairCode, newDeviceToken, isDevice,
 } from "./_lib/notify.js";
+import { errMsg } from "./_lib/http.js";
 import type { NotifyMethod } from "./_lib/notify.js";
 import { appIconUrl } from "./_lib/appicon.js";
 
@@ -15,21 +16,24 @@ export async function GET(req: Request) {
   if (op(req) === "poll") return poll(req);
   if (op(req) === "open") { // plain link from the page: works even if the page script didn't run
     if (!isOwner(req)) return Response.redirect(new URL(req.url).origin + "/", 302);
-    const c = await loadCfg();
+    const c = await loadOrCreateCfg();
     return new Response(null, { status: 302, headers: { Location: ntfyUrl(c.topic), "Cache-Control": "no-store" } });
   }
   // Owner: list apps + ntfy info. Never return tokens/sessions.
   if (!isOwner(req)) return json({ error: "forbidden" }, 403);
-  const c = await loadCfg();
-  const now = Date.now();
+  let c; try { c = await loadOrCreateCfg(); } catch (e) { return json({ error: "Couldn't read notification settings (" + errMsg(e) + "). Reload in a moment." }, 503); }
   return json({
     topic: c.topic, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic),
     devices: Object.keys(c.devices).length,
-    apps: Object.values(c.apps).sort((a, b) => b.updatedAt - a.updatedAt).map(a => ({
-      bundleId: a.bundleId, name: a.name || a.bundleId, method: a.method,
-      cloudSupported: CLOUD_SUPPORTED.has(a.bundleId), hasSession: !!(a.sessionid || a.bearer), expired: !!a.expired,
-    })),
-    pendingPair: c.pair && c.pair.exp > now ? { code: c.pair.code, expiresInSec: Math.round((c.pair.exp - now) / 1000) } : null,
+    apps: Object.values(c.apps).sort((a, b) => b.updatedAt - a.updatedAt).map(a => {
+      const backoffMs = a.backoffUntil ? a.backoffUntil - Date.now() : 0;
+      return {
+        bundleId: a.bundleId, name: a.name || a.bundleId, method: canonMethod(a.method),
+        cloudSupported: isCloudSupported(a.bundleId), hasSession: !!(a.sessionid || a.bearer), expired: !!a.expired,
+        // A year-long backoff is the owner's Pause. A few minutes is Instagram rate-limiting.
+        paused: backoffMs > 86400e3, resting: backoffMs > 0 && backoffMs <= 86400e3, sessionAt: a.sessionAt || null,
+      };
+    }),
   });
 }
 
@@ -57,19 +61,21 @@ export async function POST(req: Request) {
 async function ownerAction(req: Request) {
   if (!isOwner(req)) return json({ error: "forbidden" }, 403);
   const body = (await req.json().catch(() => ({}))) as { action?: string; bundleId?: string; method?: NotifyMethod; sessionid?: string; dsUserId?: string };
+  if (body.action === "pair") {
+    // Stored on its own (see savePairCode), not inside the shared config.
+    const code = newPairCode();
+    await savePairCode(code, Date.now() + 10 * 60 * 1000);
+    return json({ code, expiresInSec: 600 });
+  }
   const c = await loadCfg();
   switch (body.action) {
-    case "pair": {
-      const code = randomId(4).toUpperCase().slice(0, 8);
-      c.pair = { code, exp: Date.now() + 10 * 60 * 1000 };
-      await saveCfg(c);
-      return json({ code, expiresInSec: 600, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic) });
-    }
-    case "setMethod": {
+    // How an app notifies is fixed when it's signed (Local / Cloud / Normal cards on Assign's Sign screen),
+    // so there's no method switch here any more. Cloud alerts can be paused and resumed.
+    case "pause": case "resume": {
       const a = body.bundleId && c.apps[body.bundleId];
       if (!a) return json({ error: "unknown app" }, 404);
-      if (body.method !== "off" && body.method !== "local" && body.method !== "cloud") return json({ error: "bad method" }, 400);
-      a.method = body.method; a.updatedAt = Date.now(); await saveCfg(c);
+      a.backoffUntil = body.action === "pause" ? Date.now() + 3650 * 86400e3 : undefined;
+      a.backoffNotified = body.action === "pause"; a.updatedAt = Date.now(); await saveCfg(c);
       return json({ ok: true });
     }
     case "test": {
@@ -78,7 +84,7 @@ async function ownerAction(req: Request) {
     }
     case "paste": { // hidden testing fallback (no page): seed a cloud app's session by hand
       const bundleId = body.bundleId || "com.burbn.instagram";
-      if (!CLOUD_SUPPORTED.has(bundleId)) return json({ error: "unsupported app" }, 400);
+      if (!isCloudSupported(bundleId)) return json({ error: "unsupported app" }, 400);
       if (!body.sessionid) return json({ error: "sessionid required" }, 400);
       const a = c.apps[bundleId] || { bundleId, method: "cloud" as NotifyMethod, updatedAt: 0 };
       a.sessionid = body.sessionid; a.dsUserId = body.dsUserId; a.sessionAt = Date.now();
@@ -90,7 +96,7 @@ async function ownerAction(req: Request) {
       if (body.bundleId) { delete c.apps[body.bundleId]; delete c.seen[body.bundleId]; await saveCfg(c); }
       return json({ ok: true });
     }
-    case "reset": { c.apps = {}; c.devices = {}; c.seen = {}; delete c.pair; await saveCfg(c); return json({ ok: true }); }
+    case "reset": { c.apps = {}; c.devices = {}; c.seen = {}; delete c.pair; c.tokensRevokedAt = Date.now(); await saveCfg(c); return json({ ok: true }); }
     default: return json({ error: "unknown action" }, 400);
   }
 }
@@ -98,21 +104,22 @@ async function ownerAction(req: Request) {
 // --- Assign app exchanges an owner-shown pairing code for a device token ---
 async function pair(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { code?: string };
-  const c = await loadCfg();
-  if (!c.pair || c.pair.exp < Date.now() || !body.code || body.code.toUpperCase() !== c.pair.code) {
+  const code = normaliseCode(body.code);
+  // Read (and, the first time, save) the topic BEFORE using up the code. A failed read used to
+  // burn a valid code and then tell the phone to try again with that same code.
+  let c; try { c = await loadOrCreateCfg(); } catch (e) { return json({ error: "Assign Web couldn't read its settings (" + errMsg(e) + "). Try again." }, 503); }
+  if (!(await takePairCode(code))) {
     await new Promise(r => setTimeout(r, 800));
-    return json({ error: "Invalid or expired pairing code" }, 401);
+    return json({ error: "That code isn't valid or has expired. Show a new code in Assign Web and enter it within 10 minutes." }, 401);
   }
-  const token = randomId(24);
-  c.devices[token] = { pairedAt: Date.now() };
-  delete c.pair; await saveCfg(c);
+  const token = newDeviceToken(); // signed: nothing to store, so a concurrent save can't lose it
   return json({ token, ntfyTopic: c.topic, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic), ingestUrl: new URL("/api/notify?op=ingest", req.url).toString(), registerUrl: new URL("/api/notify?op=register", req.url).toString() });
 }
 
 // --- Paired Assign app asks the server to send a test push to its ntfy topic (device-token auth) ---
 async function deviceTest(req: Request) {
   const c = await loadCfg();
-  if (!c.devices[bearer(req)]) return json({ error: "This iPhone isn't paired with Assign Web any more. Pair it again." }, 403);
+  if (!isDevice(c, bearer(req))) return json({ error: "This iPhone isn't paired with Assign Web any more. Pair it again." }, 403);
   const ok = await pushNtfy(c.topic, { title: "Assign", body: "Test notification from Assign. Notifications are working.", tags: "white_check_mark", icon: await appIconUrl(null, new URL(req.url).origin) });
   return json({ ok });
 }
@@ -120,10 +127,10 @@ async function deviceTest(req: Request) {
 // --- Assign app registers an app it signed/installed (device-token auth) ---
 async function register(req: Request) {
   const c = await loadCfg();
-  if (!c.devices[bearer(req)]) return json({ error: "forbidden" }, 403);
+  if (!isDevice(c, bearer(req))) return json({ error: "forbidden" }, 403);
   const body = (await req.json().catch(() => ({}))) as { bundleId?: string; name?: string; method?: NotifyMethod; click?: string };
   if (!body.bundleId) return json({ error: "bundleId required" }, 400);
-  const method: NotifyMethod = body.method === "local" || body.method === "cloud" ? body.method : "off";
+  const method: NotifyMethod = canonMethod(body.method);
   const a = c.apps[body.bundleId] || { bundleId: body.bundleId, method, updatedAt: 0 };
   a.name = body.name || a.name;
   if (body.method) a.method = method;
@@ -135,15 +142,15 @@ async function register(req: Request) {
 // --- Injected dylib uploads a captured session for a Cloud app (device-token auth) ---
 async function ingest(req: Request) {
   const c = await loadCfg();
-  if (!c.devices[bearer(req)]) return json({ error: "forbidden" }, 403);
+  if (!isDevice(c, bearer(req))) return json({ error: "forbidden" }, 403);
   const body = (await req.json().catch(() => ({}))) as { bundleId?: string; sessionid?: string; dsUserId?: string; bearer?: string };
   const bundleId = body.bundleId || "";
-  if (!CLOUD_SUPPORTED.has(bundleId)) return json({ error: "unsupported app" }, 400);
+  if (!isCloudSupported(bundleId)) return json({ error: "unsupported app" }, 400);
   if (!body.sessionid && !body.bearer) return json({ error: "no auth" }, 400);
   const a = c.apps[bundleId] || { bundleId, method: "cloud" as NotifyMethod, updatedAt: 0 };
   a.sessionid = body.sessionid; a.dsUserId = body.dsUserId; a.bearer = body.bearer; a.sessionAt = Date.now();
   a.expired = false; a.expiredNotified = false;
-  if (a.method === "off") a.method = "cloud";
+  if (a.method === "off" || a.method === "normal") a.method = "cloud";
   a.updatedAt = Date.now(); c.apps[bundleId] = a; delete c.seen[bundleId]; await saveCfg(c);
   return json({ ok: true });
 }
@@ -156,7 +163,7 @@ async function poll(req: Request) {
   const c = await loadCfg();
   let pushed = 0, checked = 0, changed = false;
   for (const a of Object.values(c.apps)) {
-    if (a.method !== "cloud" || a.bundleId !== "com.burbn.instagram") continue;
+    if (a.method !== "cloud" || !isCloudSupported(a.bundleId)) continue;
     if (!a.sessionid && !a.bearer) continue;
     if (a.backoffUntil && Date.now() < a.backoffUntil) continue; // throttled/challenge: resting
     checked++;
@@ -191,6 +198,28 @@ async function poll(req: Request) {
       }
     }
   }
-  if (changed) await saveCfg(c);
+  if (changed) {
+    // Merge into a fresh read so a save here doesn't undo anything the owner or app changed meanwhile.
+    // A 404 comes back as a brand-new empty topic; saving that would wipe the list, so keep this copy.
+    let fresh = c;
+    try {
+      const next = await loadCfg();
+      const wiped = next.topic !== c.topic && Object.keys(next.apps).length === 0 && Object.keys(c.apps).length > 0;
+      if (!wiped) fresh = next;
+    } catch { /* keep c */ }
+    if (fresh !== c) {
+      for (const [id, a] of Object.entries(c.apps)) {
+        const f = fresh.apps[id]; if (!f) continue;
+        f.expired = a.expired; f.expiredNotified = a.expiredNotified; f.backoffNotified = a.backoffNotified;
+        if (!(f.backoffUntil && f.backoffUntil - Date.now() > 86400e3)) f.backoffUntil = a.backoffUntil; // keep an owner pause
+      }
+      for (const [id, ts] of Object.entries(c.seen)) {
+        // A missing key was deleted on purpose (a new Instagram session re-baselines). Don't put it back.
+        if (fresh.seen[id] == null) continue;
+        fresh.seen[id] = Math.max(fresh.seen[id], ts);
+      }
+    }
+    await saveCfg(fresh);
+  }
   return json({ checked, pushed });
 }
