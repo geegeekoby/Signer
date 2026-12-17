@@ -8,12 +8,12 @@
 //
 //  iOS only maps a Mach-O into a process when that Mach-O is signed by a certificate
 //  listed in the process's own provisioning profile, with that profile's team ID.
-//  Assign's signer (zsign) writes those entitlements only onto MH_EXECUTE binaries.
-//  A guest is turned into an MH_DYLIB before it is signed, so without
-//  ASSIGN_SIGN_DYLIB_ENTITLEMENTS the signature carries an empty entitlement blob
-//  and dlopen fails with "code signature invalid". The certificate also has to be
-//  the one in the running Assign, not a newer development certificate the phone
-//  made for the same team.
+//  A guest is turned into an MH_DYLIB before it is signed and is then signed like any
+//  framework: the host's certificate and team, no entitlements, no main-binary flag.
+//  (2.13.17-2.13.18 gave the guest dylib the host's entitlements and
+//  CS_EXECSEG_MAIN_BINARY, which iOS 26+ rejects at dlopen with "code signature invalid".)
+//  The certificate also has to be the one in the running Assign, not a newer
+//  development certificate the phone made for the same team.
 //
 
 import Foundation
@@ -115,9 +115,12 @@ enum InstallFailureText {
 }
 
 enum GuestSigning {
+	/// Bumped when the way guests are signed changes, so copies signed by an older Assign are
+	/// re-signed before they run. 2: no dylib entitlements, fresh files after signing (2.13.19).
+	static let scheme = 2
+
 	/// Read by the patched zsign. When it is "1", MH_DYLIB files get the real entitlements
-	/// instead of an empty blob. Unset for ordinary installs, so frameworks keep the
-	/// signature zsign already gave them.
+	/// instead of an empty blob. Assign keeps it unset for guests and ordinary installs.
 	static let embedDylibEntitlementsEnv = "ASSIGN_SIGN_DYLIB_ENTITLEMENTS"
 }
 

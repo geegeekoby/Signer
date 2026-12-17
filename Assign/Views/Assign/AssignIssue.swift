@@ -36,7 +36,11 @@ struct AssignIssue: Equatable {
 			title = .localized("This IPA is encrypted")
 			cause = .localized("App Store copies are encrypted and can't run inside Assign. Import a decrypted IPA of this app instead.")
 			fix = .none
-		} else if e.contains("assign-host-certificate") || (e.contains("code signature invalid") && (e.contains("dlopen") || e.contains("load the app"))) {
+		} else if e.contains("assign-guest-signature") || (!e.contains("assign-host-certificate") && e.contains("code signature invalid") && (e.contains("dlopen") || e.contains("load the app"))) {
+			title = .localized("iOS rejected this app's signature")
+			cause = .localized("Assign's certificate is fine, but iOS refused the signature on this copy of the app. Tap Re-sign: Assign signs a fresh copy and opens it. If it still fails, restart your iPhone (iOS can keep an old signature cached) and run it again.")
+			fix = .resign
+		} else if e.contains("assign-host-certificate") {
 			title = .localized("Assign needs this iPhone's certificate")
 			cause = .localized("iOS only loads an app inside Assign when that app is signed with the exact certificate Assign itself is signed with. Tap Re-sign Assign. The loopback VPN has to be on and Assign has to be paired. Assign closes when the install finishes; open it again, then run the app.")
 			fix = .resignAssign

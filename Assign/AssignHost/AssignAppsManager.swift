@@ -23,6 +23,8 @@ struct AssignHostedApp: Codable, Identifiable, Hashable {
 	var notify: String? = nil
 	/// Serial of the certificate this copy was signed with. Nil for a copy signed by an older Assign.
 	var signerSerial: String? = nil
+	/// How this copy was signed (GuestSigning.scheme). Copies from an older Assign are re-signed before they run.
+	var signScheme: Int? = nil
 }
 
 @MainActor
@@ -132,6 +134,7 @@ final class AssignAppsManager: ObservableObject {
 			dataPath: relData
 		)
 		hosted.signerSerial = serial
+		hosted.signScheme = GuestSigning.scheme
 		apps.removeAll { $0.id == id }
 		apps.append(hosted)
 		save()
@@ -161,6 +164,7 @@ final class AssignAppsManager: ObservableObject {
 		case .adhoc:
 			status = .localized("Signing…")
 			try await zsign(bundleAt: url, provisionPath: "", keyPath: "", entitlementsPath: "", adhoc: true)
+			refreshMachOFiles(in: url)
 			return nil
 		case .signWithHost:
 			guard let key else { throw HostError.hostCertificateMismatch }
@@ -179,16 +183,19 @@ final class AssignAppsManager: ObservableObject {
 			try entData.write(to: entURL)
 			status = .localized("Signing with Assign's certificate…")
 			try await zsign(bundleAt: url, provisionPath: profileURL.path, keyPath: pemURL.path, entitlementsPath: entURL.path, adhoc: false)
+			refreshMachOFiles(in: url)
 			return key.serial
 		}
 	}
 
 	private func zsign(bundleAt url: URL, provisionPath: String, keyPath: String, entitlementsPath: String, adhoc: Bool) async throws {
 		let path = url.path
-		let embed = adhoc ? nil : GuestSigning.embedDylibEntitlementsEnv
 		let ok: Bool = await withCheckedContinuation { cont in
 			DispatchQueue.global(qos: .userInitiated).async {
-				if let embed { setenv(embed, "1", 1) }
+				// The guest is an MH_DYLIB. Sign it like any framework: no entitlements and no
+				// main-binary flag. iOS 26+ AMFI rejects a loaded library that claims the host's
+				// entitlements and CS_EXECSEG_MAIN_BINARY, which is what this variable turned on.
+				unsetenv(GuestSigning.embedDylibEntitlementsEnv)
 				var success = false
 				let returned = Zsign.sign(
 					appPath: path,
@@ -200,11 +207,58 @@ final class AssignAppsManager: ObservableObject {
 					removeProvision: true,
 					completion: { success = $0 }
 				)
-				if embed != nil { unsetenv(GuestSigning.embedDylibEntitlementsEnv) }
 				cont.resume(returning: returned || success)
 			}
 		}
 		guard ok else { throw HostError.signFailed }
+	}
+
+	/// Replaces every Mach-O in the bundle with a new file (a new inode) holding the same signed bytes.
+	/// The kernel keeps the code signature it saw for a file attached to that file until it is
+	/// deleted or the phone restarts. zsign rewrites the signature in place, so a copy that iOS had
+	/// already seen (and rejected) kept failing with "code signature invalid" however often it was
+	/// re-signed. A fresh file has no cached signature, so iOS checks the new one.
+	private func refreshMachOFiles(in bundle: URL) {
+		guard let walker = fm.enumerator(at: bundle, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return }
+		var files: [URL] = []
+		for case let file as URL in walker {
+			let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+			guard values?.isRegularFile == true, values?.isSymbolicLink != true, Self.isMachO(file) else { continue }
+			files.append(file)
+		}
+		for file in files {
+			let fresh = file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).assign-\(UUID().uuidString)")
+			do {
+				try fm.copyItem(at: file, to: fresh)
+				if rename(fresh.path, file.path) != 0 { try? fm.removeItem(at: fresh) }
+			} catch {
+				try? fm.removeItem(at: fresh)
+			}
+		}
+	}
+
+	private static func isMachO(_ url: URL) -> Bool {
+		guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
+		defer { try? fh.close() }
+		guard let head = try? fh.read(upToCount: 4), head.count == 4 else { return false }
+		let magic = [UInt8](head)
+		return magic == [0xCF, 0xFA, 0xED, 0xFE] || magic == [0xCA, 0xFE, 0xBA, 0xBE] || magic == [0xBE, 0xBA, 0xFE, 0xCA]
+	}
+
+	/// The app named in the last "code signature invalid" launch error, if it is still in the list.
+	private func appInLastSignatureError() -> AssignHostedApp? {
+		guard let error = lastLaunchError, error.lowercased().contains("code signature") else { return nil }
+		return apps.first { error.contains("/\($0.id)/") }
+	}
+
+	/// Re-sign button on the "Last launch failed" card: signs a fresh copy of that app and runs it.
+	func retryLastFailed() {
+		guard let app = appInLastSignatureError() else {
+			clearLastError()
+			return
+		}
+		clearLastError()
+		launch(app, forceResign: true)
 	}
 
 	func remove(_ app: AssignHostedApp) {
@@ -217,11 +271,11 @@ final class AssignAppsManager: ObservableObject {
 	/// Re-signs the guest with the running Assign's certificate when the copy on disk was signed
 	/// with another one, then restarts Assign into it. An encrypted guest or a certificate Assign
 	/// doesn't hold is reported here, instead of failing inside dlopen after the restart.
-	func launch(_ app: AssignHostedApp) {
-		Task { await _launch(app) }
+	func launch(_ app: AssignHostedApp, forceResign: Bool = false) {
+		Task { await _launch(app, forceResign: forceResign) }
 	}
 
-	private func _launch(_ app: AssignHostedApp) async {
+	private func _launch(_ app: AssignHostedApp, forceResign: Bool) async {
 		let bundleURL = docs.appendingPathComponent(app.bundlePath)
 		guard let exec = Bundle(url: bundleURL)?.executableURL else {
 			recordLaunchError(HostError.missingApp.localizedDescription)
@@ -237,12 +291,15 @@ final class AssignAppsManager: ObservableObject {
 		let guestTeam = MachOGuestInspect.teamID(at: exec)
 		let serialOK = current.signerSerial.map { hostSerials.contains(SerialHex.normalize($0)) } ?? false
 		let teamOK = hostTeam == nil || guestTeam == hostTeam
-		if !serialOK || !teamOK {
+		let schemeOK = current.signScheme == GuestSigning.scheme
+		let failedLastTime = appInLastSignatureError()?.id == current.id
+		if forceResign || failedLastTime || !serialOK || !teamOK || !schemeOK {
 			do {
 				status = .localized("Signing with Assign's certificate…")
 				let serial = try await sign(bundleAt: bundleURL)
 				if let i = apps.firstIndex(where: { $0.id == current.id }) {
 					apps[i].signerSerial = serial
+					apps[i].signScheme = GuestSigning.scheme
 					save()
 					current = apps[i]
 				}

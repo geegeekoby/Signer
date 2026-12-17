@@ -464,7 +464,11 @@ static void AssignHostBootstrap(int argc, char **argv, char **envp) {
 		void *handle = dlopen(realExec, RTLD_LAZY | RTLD_GLOBAL);
 		if (!handle) {
 			const char *err = dlerror();
-			{ sh_fail([NSString stringWithFormat:@"Couldn't load the app: %s", err ? err : "unknown error"]); return; }
+			NSString *raw = [NSString stringWithFormat:@"Couldn't load the app: %s", err ? err : "unknown error"];
+			// The team already matched (sh_block_reason), so this is the signature on this copy.
+			if (err && strstr(err, "code signature invalid")) raw = [@"assign-guest-signature: iOS rejected the signature on this copy of the app.\n\n" stringByAppendingString:raw];
+			sh_fail(raw);
+			return;
 		}
 		const struct mach_header_64 *header = sh_find_image(realExec);
 		if (!header) { sh_fail(@"Loaded the app but couldn't find its image."); return; }

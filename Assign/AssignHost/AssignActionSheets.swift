@@ -208,6 +208,8 @@ struct AssignAppsView: View {
 							directJob = DirectInstallJob(kind: .refreshAssign, app: nil, title: "Assign")
 						case .appleID:
 							showAppleID = true
+						case .resign:
+							manager.retryLastFailed()
 						default:
 							break
 						}
