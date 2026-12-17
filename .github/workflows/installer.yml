@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths: ['installer/**', '.github/workflows/installer.yml']
   workflow_dispatch:
+  # Every green main Build publishes itself.
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: write
@@ -15,6 +20,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     strategy:
       fail-fast: false
       matrix:
