@@ -38,7 +38,11 @@ struct AssignApp: App {
 					.environment(\.managedObjectContext, storage.context)
 					.onOpenURL(perform: _handleURL)
 					.fullScreenCover(isPresented: $firstSetup.isPresented) { FirstLaunchSetupView() }
-					.onAppear { FirstLaunchSetup.shared.checkOnLaunch() }
+					.onAppear {
+						FirstLaunchSetup.shared.checkOnLaunch()
+						// An assign:// link that arrived while an app was running inside Assign.
+						if let pending = AssignHomeScreen.takePendingURL() { _handleURL(pending) }
+					}
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
 			.sheet(isPresented: $updates.showPrompt, onDismiss: { AssignUpdater.shared.promptDismissed() }) {

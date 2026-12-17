@@ -15,6 +15,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <signal.h>
 #include <libgen.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -154,21 +155,123 @@ int AssignHostPatchExecutable(const char *path) {
 
 // MARK: - Relaunch
 
+// Captured before a guest takes over NSBundle.mainBundle and HOME.
+static NSString *gAssignHostBundleID = nil;
+static NSString *gAssignHostDocs = nil;
+static NSString *gAssignGuestID = nil;
+
+static NSString *sh_host_bundle_id(void) {
+	if (gAssignHostBundleID.length) return gAssignHostBundleID;
+	CFBundleRef main = CFBundleGetMainBundle();
+	CFStringRef bid = main ? CFBundleGetIdentifier(main) : NULL;
+	return bid ? (__bridge NSString *)bid : NSBundle.mainBundle.bundleIdentifier;
+}
+
+// Ends the process at once, so FrontBoard brings Assign straight back for the queued open request
+// instead of leaving the user on the Home Screen.
+static void sh_die_now(void) {
+#if defined(__arm64__)
+	// ptrace(PT_DENY_ATTACH): same as LiveContainer does right before it restarts itself.
+	__asm__ __volatile__("mov x0, #31\n mov x1, #0\n mov x2, #0\n mov x3, #0\n mov x16, #26\n svc #0x80" ::: "x0", "x1", "x2", "x3", "x16", "memory");
+#endif
+	kill(getpid(), SIGKILL);
+	_exit(0);
+}
+
 void AssignHostRelaunch(void) {
-	Class ws = NSClassFromString(@"LSApplicationWorkspace");
+	NSString *bid = sh_host_bundle_id();
+	Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
 	SEL defSel = NSSelectorFromString(@"defaultWorkspace");
-	SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
-	NSString *bid = NSBundle.mainBundle.bundleIdentifier;
-	if (ws && [ws respondsToSelector:defSel] && bid) {
-		id workspace = ((id (*)(id, SEL))objc_msgSend)(ws, defSel);
-		if ([workspace respondsToSelector:openSel]) {
-			((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bid);
-			((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bid);
+	id workspace = (wsClass && [wsClass respondsToSelector:defSel]) ? ((id (*)(id, SEL))objc_msgSend)(wsClass, defSel) : nil;
+	Class cfgClass = NSClassFromString(@"_LSOpenConfiguration");
+	SEL openCfgSel = NSSelectorFromString(@"openApplicationWithBundleIdentifier:configuration:completionHandler:");
+	if (workspace && bid && cfgClass && [workspace respondsToSelector:openCfgSel]) {
+		// Ask LaunchServices to open Assign (twice, so one request is still queued once this
+		// process is gone), and die as soon as it has accepted the request.
+		id config = [(id)[cfgClass alloc] init];
+		void (^done)(BOOL, NSError *) = ^(BOOL ok, NSError *error) { sh_die_now(); };
+		for (int i = 0; i < 2; i++) {
+			((void (*)(id, SEL, id, id, id))objc_msgSend)(workspace, openCfgSel, bid, config, done);
 		}
+		// Safety net if LaunchServices never calls back.
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ sh_die_now(); });
+		return;
+	}
+	SEL openSel = NSSelectorFromString(@"openApplicationWithBundleID:");
+	if (workspace && bid && [workspace respondsToSelector:openSel]) {
+		((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bid);
+		((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, openSel, bid);
 	}
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		exit(0);
+		sh_die_now();
 	});
+}
+
+// MARK: - assign:// links while a guest app is running
+
+// The running guest owns the UI, so an assign:// link (another Home Screen icon, a notification)
+// would reach the guest's own delegate. Catch it, save it for Assign, and restart into Assign.
+static BOOL sh_take_assign_url(id value) {
+	NSURL *url = [value isKindOfClass:NSURL.class] ? value : ([value isKindOfClass:NSString.class] ? [NSURL URLWithString:value] : nil);
+	if (!url || ![url.scheme.lowercaseString isEqualToString:@"assign"]) return NO;
+	if ([url.host isEqualToString:@"run"] && gAssignGuestID.length) {
+		NSString *rid = nil;
+		for (NSURLQueryItem *q in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems) {
+			if ([q.name isEqualToString:@"id"]) rid = q.value;
+		}
+		if (!rid) {
+			for (NSString *part in url.pathComponents) { if (![part isEqualToString:@"/"]) { rid = part; break; } }
+		}
+		if ([rid isEqualToString:gAssignGuestID]) return YES; // That app is the one already open.
+	}
+	if (gAssignHostDocs.length) {
+		NSString *dir = [gAssignHostDocs stringByAppendingPathComponent:@"Assign Apps"];
+		[NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+		[url.absoluteString writeToFile:[dir stringByAppendingPathComponent:@".pendingURL"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+	}
+	AssignHostRelaunch();
+	return YES;
+}
+
+typedef void (*sh_scene_actions_imp)(id, SEL, id, NSSet *, id);
+static sh_scene_actions_imp sh_orig_scene_actions;
+static void sh_scene_actions(id self, SEL _cmd, id scene, NSSet *actions, id context) {
+	Class urlActionClass = NSClassFromString(@"UIOpenURLAction");
+	SEL urlSel = NSSelectorFromString(@"url");
+	if (urlActionClass && [actions isKindOfClass:NSSet.class]) {
+		for (id action in actions) {
+			if (![action isKindOfClass:urlActionClass] || ![action respondsToSelector:urlSel]) continue;
+			id url = ((id (*)(id, SEL))objc_msgSend)(action, urlSel);
+			if (sh_take_assign_url(url)) {
+				NSMutableSet *rest = [actions mutableCopy];
+				[rest removeObject:action];
+				if (rest.count == 0) return;
+				actions = rest;
+				break;
+			}
+		}
+	}
+	if (sh_orig_scene_actions) sh_orig_scene_actions(self, _cmd, scene, actions, context);
+}
+
+typedef void (*sh_app_url_imp)(id, SEL, id, NSDictionary *, id);
+static sh_app_url_imp sh_orig_app_url;
+static void sh_app_url(id self, SEL _cmd, id action, NSDictionary *payload, id origin) {
+	if ([payload isKindOfClass:NSDictionary.class] && sh_take_assign_url(payload[@"UIApplicationLaunchOptionsURLKey"])) return;
+	if (sh_orig_app_url) sh_orig_app_url(self, _cmd, action, payload, origin);
+}
+
+static void sh_install_url_hooks(void) {
+	Method m = class_getInstanceMethod(NSClassFromString(@"UIScene"), NSSelectorFromString(@"scene:didReceiveActions:fromTransitionContext:"));
+	if (m && !sh_orig_scene_actions) {
+		sh_orig_scene_actions = (sh_scene_actions_imp)method_getImplementation(m);
+		method_setImplementation(m, (IMP)sh_scene_actions);
+	}
+	Method a = class_getInstanceMethod(NSClassFromString(@"UIApplication"), NSSelectorFromString(@"_applicationOpenURLAction:payload:origin:"));
+	if (a && !sh_orig_app_url) {
+		sh_orig_app_url = (sh_app_url_imp)method_getImplementation(a);
+		method_setImplementation(a, (IMP)sh_app_url);
+	}
 }
 
 // MARK: - Bootstrap (runs before Assign's own main)
@@ -440,6 +543,10 @@ static void AssignHostBootstrap(int argc, char **argv, char **envp) {
 		[defaults synchronize];
 
 		NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+		gAssignHostDocs = docs;
+		gAssignHostBundleID = sh_host_bundle_id();
+		NSString *guestID = launch[@"id"];
+		if ([guestID isKindOfClass:NSString.class]) gAssignGuestID = guestID;
 		NSString *bundleRel = launch[@"bundle"];
 		NSString *dataRel = launch[@"data"];
 		if (![bundleRel isKindOfClass:NSString.class] || ![dataRel isKindOfClass:NSString.class]) { sh_fail(@"Invalid launch request."); return; }
@@ -496,6 +603,8 @@ static void AssignHostBootstrap(int argc, char **argv, char **envp) {
 		if ([nMethod isKindOfClass:NSString.class]) {
 			sh_start_capture(launch[@"notifyBase"], launch[@"notifyToken"], launch[@"notifyBundleId"], nMethod);
 		}
+
+		sh_install_url_hooks();
 
 		int (*appMain)(int, char **) = (int (*)(int, char **))((const uint8_t *)header + entryoff);
 		exit(appMain(argc, argv));

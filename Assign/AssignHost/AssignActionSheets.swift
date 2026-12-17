@@ -124,7 +124,7 @@ struct RunInAssignSheet: View {
 					}
 					NotifyMethodExplainer(method: method, bundleID: app.identifier)
 				} footer: {
-					Text(String.localized("Runs the app inside Assign instead of installing it, so it doesn't use one of your Apple ID's app slots or App IDs. Assign restarts into the app; open Assign again to come back. Some apps (extensions, push, iCloud, app groups) won't fully work."))
+					Text(String.localized("Runs the app inside Assign instead of installing it, so it doesn't use one of your Apple ID's app slots or App IDs. Assign restarts straight into the app. To get back to Assign, swipe it away in the App Switcher and open Assign. Add a Home Screen icon for it from Assign Apps. Some apps (extensions, push, iCloud, app groups) won't fully work."))
 				}
 				if appleID.signedInAppleID == nil {
 					Section {
@@ -233,18 +233,29 @@ struct AssignAppsView: View {
 							Text(app.bundleIdentifier).font(.caption).foregroundColor(.secondary)
 						}
 						Spacer()
+						Button {
+							AssignHomeScreen.add(app)
+						} label: {
+							Image(systemName: "plus.app")
+						}
+						.buttonStyle(.borderless)
+						.accessibilityLabel(String.localized("Add to Home Screen"))
 						Button(String.localized("Run")) { manager.launch(app) }
 							.buttonStyle(.borderless)
 					}
+					.contextMenu {
+						Button { manager.launch(app) } label: { Label(String.localized("Run"), systemImage: "play.fill") }
+						Button { AssignHomeScreen.add(app) } label: { Label(String.localized("Add to Home Screen"), systemImage: "plus.app") }
+						Button { AssignHomeScreen.copyLaunchLink(app) } label: { Label(String.localized("Copy Launch Link"), systemImage: "link") }
+						Button(role: .destructive) { manager.remove(app) } label: { Label(String.localized("Delete"), systemImage: "trash") }
+					}
 					.swipeActions {
 						Button(String.localized("Delete"), role: .destructive) { manager.remove(app) }
-						Button(String.localized("Home Screen")) {
-							if let u = NotificationsManager.shared.homeScreenURL(id: app.id, name: app.name) { UIApplication.shared.open(u) }
-						}
+						Button(String.localized("Home Screen")) { AssignHomeScreen.add(app) }
 					}
 				}
 			} footer: {
-				Text(String.localized("Assign Apps run inside Assign, so only Assign counts toward a free Apple ID's 3 active apps and 10 App IDs a week."))
+				Text(String.localized("Assign Apps run inside Assign, so only Assign counts toward a free Apple ID's 3 active apps and 10 App IDs a week. Tap the + icon to put an app on your Home Screen: allow the download, then install it in Settings > Profile Downloaded. Tapping that icon opens the app inside Assign."))
 			}
 		}
 		.sheet(item: $directJob) { job in DirectInstallSheet(job: job) }

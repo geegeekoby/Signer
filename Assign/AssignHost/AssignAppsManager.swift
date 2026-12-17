@@ -401,7 +401,7 @@ final class AssignAppsManager: ObservableObject {
 				return
 			}
 		}
-		var dict: [String: Any] = ["bundle": current.bundlePath, "data": current.dataPath]
+		var dict: [String: Any] = ["id": current.id, "bundle": current.bundlePath, "data": current.dataPath]
 		let method = current.notify ?? "off"
 		if method == "cloud" || method == "local", let token = NotificationsManager.shared.token {
 			dict["notifyBase"] = NotificationsManager.shared.base
