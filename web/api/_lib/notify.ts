@@ -17,6 +17,8 @@ export type AppRecord = {
   sessionid?: string;
   dsUserId?: string;
   bearer?: string;
+  // Cloud for an app Assign Web can't check itself: ids already pushed, so the same alert isn't sent twice.
+  deliveredIds?: string[];
   click?: string;        // deep link for the ntfy Click action (e.g. assign://run?id=...)
   sessionAt?: number;      // when the session was last captured
   updatedAt: number;
@@ -159,11 +161,43 @@ export async function pushNtfy(topic: string, opts: { title: string; body: strin
   } catch { return false; }
 }
 
-// Apps whose account the Cloud poller knows how to watch. Local works for any app (on-device).
+// Apps whose account the Cloud poller knows how to watch while the app is closed.
+// Any other app can still use Cloud: the phone forwards notifications the app posts.
 // Free Apple IDs sign Instagram as com.burbn.instagram.<TEAMID>, so match the base ID and any suffix.
 export const CLOUD_SUPPORTED = new Set(["com.burbn.instagram"]);
 export const isCloudSupported = (bundleId: string | undefined | null) =>
   !!bundleId && [...CLOUD_SUPPORTED].some(b => bundleId === b || bundleId.startsWith(b + "."));
+
+export type CloudEvent = { id?: string; title?: string; body?: string };
+
+const eventText = (v: unknown) => String(v ?? "").trim().slice(0, 180);
+
+/** Drops empty and already-delivered alerts. The key is id plus text, so a reused notification id with new text still goes out. */
+export function freshCloudEvents(delivered: string[] | undefined, events: CloudEvent[]): { fresh: CloudEvent[]; delivered: string[] } {
+  const had = new Set(delivered || []);
+  const fresh: CloudEvent[] = [];
+  const next = [...(delivered || [])];
+  for (const e of events) {
+    const title = eventText(e?.title);
+    const body = eventText(e?.body);
+    if (!title && !body) continue;
+    const id = eventText(e?.id).slice(0, 120);
+    const key = id + "\n" + title + "\n" + body;
+    if (had.has(key)) continue;
+    had.add(key);
+    next.push(key);
+    fresh.push({ id, title, body });
+  }
+  return { fresh, delivered: next.slice(-200) };
+}
+
+/** Session ingest stays Instagram-only. A posted notification is accepted for any bundle ID. */
+export function ingestKind(bundleId: string, body: { sessionid?: string; bearer?: string; events?: CloudEvent[] }): "events" | "session" | "reject" {
+  if (!bundleId) return "reject";
+  if (Array.isArray(body.events) && body.events.length > 0) return "events";
+  if ((body.sessionid || body.bearer) && isCloudSupported(bundleId)) return "session";
+  return "reject";
+}
 
 // --- Instagram direct inbox via the web private API (sessionid cookie). ---
 type IGItem = { timestamp?: string | number; item_type?: string; text?: string; user_id?: string | number };

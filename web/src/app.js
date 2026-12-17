@@ -44,7 +44,7 @@ async function loadNotif() {
     const row = document.createElement('div'); row.className = 'app';
     let state = '', warn = false;
     if (m === 'cloud') {
-      if (!a.cloudSupported) { state = 'Cloud only works with Instagram. Sign this app again with Local or Normal.'; warn = true; }
+      if (!a.cloudSupported) { state = 'Alerts this app posts are sent through ntfy. Assign Web can only check an account while the app is closed for Instagram.'; }
       else if (a.paused) state = 'Paused.';
       else if (a.resting) { state = 'Instagram is rate-limiting. Checking pauses for a few minutes.'; warn = true; }
       else if (a.expired) { state = 'Instagram sign-in expired. Open Instagram (signed by Assign) once to reconnect.'; warn = true; }
