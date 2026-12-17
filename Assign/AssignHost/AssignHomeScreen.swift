@@ -9,7 +9,7 @@
 //
 
 import UIKit
-import SafariServices
+import Network
 
 enum AssignHomeScreen {
 	/// URL a Home Screen icon (or a Shortcuts "Open URL" action) uses to start this app.
@@ -21,18 +21,32 @@ enum AssignHomeScreen {
 		return c.url ?? URL(string: "assign://run?id=\(app.id)")!
 	}
 
-	/// Builds the Web Clip profile and opens it, so iOS offers to download it.
-	/// The user then installs it from Settings > Profile Downloaded.
+	/// Builds the Web Clip profile and hands it to Safari from a tiny loopback HTTP server, so iOS
+	/// offers to download it. The user then installs it from Settings > Profile Downloaded.
+	/// (A data: URL can't be used here: SFSafariViewController only accepts http/https and throws,
+	/// which closed Assign in 2.13.21.)
 	@MainActor
 	static func add(_ app: AssignHostedApp) {
 		guard let data = profile(for: app) else {
 			UIAlertController.showAlertWithOk(title: .localized("Error"), message: .localized("Couldn't create the Home Screen icon."))
 			return
 		}
-		guard let url = URL(string: "data:application/x-apple-aspen-config;base64," + data.base64EncodedString()) else { return }
-		let safari = SFSafariViewController(url: url)
-		safari.modalPresentationStyle = .pageSheet
-		UIApplication.topViewController()?.present(safari, animated: true)
+		let safeName = app.name.components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+		let fileName = (safeName.isEmpty ? "AssignApp" : safeName) + ".mobileconfig"
+		do {
+			try AssignProfileServer.shared.serve(data, fileName: fileName) { url in
+				DispatchQueue.main.async {
+					UIApplication.shared.open(url, options: [:]) { ok in
+						if !ok {
+							UIAlertController.showAlertWithOk(title: .localized("Error"), message: .localized("Couldn't open Safari to download the Home Screen icon."))
+						}
+					}
+				}
+			}
+		} catch {
+			UIAlertController.showAlertWithOk(title: .localized("Error"), message: .localized("Couldn't start the download for the Home Screen icon.") + "
+" + error.localizedDescription)
+		}
 	}
 
 	static func copyLaunchLink(_ app: AssignHostedApp) {
@@ -148,5 +162,98 @@ enum AssignHomeScreen {
 		guard let s = try? String(contentsOf: file, encoding: .utf8) else { return nil }
 		try? FileManager.default.removeItem(at: file)
 		return URL(string: s.trimmingCharacters(in: .whitespacesAndNewlines))
+	}
+}
+
+// MARK: - Loopback server for the profile download
+
+/// Serves one .mobileconfig on 127.0.0.1 so Safari can download it as a configuration profile.
+final class AssignProfileServer {
+	static let shared = AssignProfileServer()
+	private let queue = DispatchQueue(label: "com.geegeekoby.assign.profileserver")
+	private var listener: NWListener?
+	private var payload = Data()
+	private var fileName = "AssignApp.mobileconfig"
+	private var bgTask: UIBackgroundTaskIdentifier = .invalid
+
+	/// Starts (or restarts) the server and calls the ready callback with the download URL once it's listening.
+	func serve(_ data: Data, fileName: String, ready: @escaping (URL) -> Void) throws {
+		queue.sync { stopLocked() }
+		let params = NWParameters.tcp
+		params.requiredInterfaceType = .loopback
+		params.allowLocalEndpointReuse = true
+		let listener = try NWListener(using: params, on: .any)
+		queue.sync {
+			self.payload = data
+			self.fileName = fileName
+			self.listener = listener
+		}
+		var announced = false
+		listener.stateUpdateHandler = { [weak self] state in
+			guard let self else { return }
+			switch state {
+			case .ready:
+				guard !announced, let port = listener.port else { return }
+				announced = true
+				if let url = URL(string: "http://127.0.0.1:\(port.rawValue)/\(fileName)") { ready(url) }
+			case .failed, .cancelled:
+				if !announced {
+					announced = true
+					DispatchQueue.main.async {
+						UIAlertController.showAlertWithOk(title: .localized("Error"), message: .localized("Couldn't start the download for the Home Screen icon."))
+					}
+				}
+			default:
+				break
+			}
+		}
+		listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+		listener.start(queue: queue)
+		// Safari fetches the profile after Assign goes to the background; stay alive long enough.
+		DispatchQueue.main.async {
+			self.endBackground()
+			self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "Assign profile download") { [weak self] in self?.endBackground() }
+		}
+		queue.asyncAfter(deadline: .now() + 120) { [weak self] in
+			guard let self, self.listener === listener else { return }
+			self.stopLocked()
+			DispatchQueue.main.async { self.endBackground() }
+		}
+	}
+
+	private func stopLocked() {
+		listener?.cancel()
+		listener = nil
+	}
+
+	@MainActor
+	private func endBackground() {
+		if bgTask != .invalid {
+			UIApplication.shared.endBackgroundTask(bgTask)
+			bgTask = .invalid
+		}
+	}
+
+	private func handle(_ conn: NWConnection) {
+		conn.start(queue: queue)
+		conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, _, _ in
+			guard let self else { conn.cancel(); return }
+			let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+			let firstLine = request.components(separatedBy: "\r\n").first ?? ""
+			var response: Data
+			if firstLine.hasPrefix("GET ") || firstLine.hasPrefix("HEAD ") {
+				let body = firstLine.hasPrefix("HEAD ") ? Data() : self.payload
+				var head = "HTTP/1.1 200 OK\r\n"
+				head += "Content-Type: application/x-apple-aspen-config\r\n"
+				head += "Content-Disposition: attachment; filename=\"\(self.fileName)\"\r\n"
+				head += "Content-Length: \(self.payload.count)\r\n"
+				head += "Cache-Control: no-store\r\n"
+				head += "Connection: close\r\n\r\n"
+				response = Data(head.utf8) + body
+			} else {
+				response = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+			}
+			conn.send(content: response, completion: .contentProcessed { _ in conn.cancel() })
+		}
 	}
 }
