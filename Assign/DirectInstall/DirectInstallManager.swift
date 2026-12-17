@@ -266,23 +266,26 @@ final class DirectInstallManager: ObservableObject {
 		// running bundle ID (which may carry the team suffix), not the published IPA's plain ID.
 		if isAssign, let running = Bundle.main.bundleIdentifier, !running.isEmpty { original = running }
 		let appleID = AppleIDManager.shared
+		let kept = isAssign ? nil : NormalSignPlan.shared.normalKept(bundleId: original)
+		let companions = isAssign ? [:] : BundleEntitlements.companions(app: app, kept: kept)
 		let identity = try await appleID.prepareIdentity(
 			originalBundleID: original,
 			appName: app.name ?? "App",
-			exactIdentifier: isAssign
+			exactIdentifier: isAssign,
+			companions: companions
 		)
 		var options = OptionsManager.shared.options
 		options.appIdentifier = identity.bundleIdentifier
 		options.signingOption = .default
-		// The profile Apple issues is the only source of truth: embed it, and sign with exactly its
-		// entitlements (no merged or custom entitlements the free profile doesn't grant).
+		// Embed Apple's profile. Signing rewrites keychain groups, and any app groups or iCloud
+		// containers the profile actually lists, so they match this team and bundle ID.
 		options.removeProvisioning = false
 		options.mergeEntitlements = false
 		options.appEntitlementsFile = nil
 		options.post_installAppAfterSigned = false
 		let normal = appleID.applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
 		if normal, !isAssign, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
-			try await appleID.prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept)
+			try await appleID.prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept, companions: companions)
 		}
 		NotificationsManager.shared.prepareSign(method: isAssign ? "off" : notifyMethod, bundleId: original)
 		appleID.status = .localized("Signing…")

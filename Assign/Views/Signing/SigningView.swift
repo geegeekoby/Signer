@@ -271,12 +271,21 @@ extension SigningView {
 					bindingValue: $_temporaryOptions.appName
 				)
 			}
-			_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
-				SigningPropertiesView(
-					title: .localized("Identifier"),
-					initialValue: _temporaryOptions.appIdentifier ?? (app.identifier ?? ""),
-					bindingValue: $_temporaryOptions.appIdentifier
-				)
+			if _method == .appleID {
+				LabeledContent(.localized("Identifier")) {
+					Text(_appleIDIdentifier ?? .localized("Unknown"))
+						.foregroundStyle(.secondary)
+						.lineLimit(1)
+						.minimumScaleFactor(0.6)
+				}
+			} else {
+				_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
+					SigningPropertiesView(
+						title: .localized("Identifier"),
+						initialValue: _temporaryOptions.appIdentifier ?? (app.identifier ?? ""),
+						bindingValue: $_temporaryOptions.appIdentifier
+					)
+				}
 			}
 			_infoCell(.localized("Version"), desc: _temporaryOptions.appVersion ?? app.version) {
 				SigningPropertiesView(
@@ -288,6 +297,23 @@ extension SigningView {
 		}
 	}
 	
+	/// What Apple ID signing will actually install. A free team gets the team ID appended; a paid team does not.
+	private var _appleIDIdentifier: String? {
+		guard let original = app.identifier else { return nil }
+		guard _appleID.signedInAppleID != nil, let team = _appleID.teamID else { return original }
+		return ResignEntitlements.signedBundleIdentifier(original: original, teamID: team, freeTeam: _appleID.teamIsFree ?? true)
+	}
+
+	private var _appleIDFooter: String {
+		guard _appleID.signedInAppleID != nil else {
+			return String.localized("Sign in with an Apple ID. A free account adds its team ID to the bundle identifier, separate from PPQ Protection. Switch to Certificate to change the name, icon, or other options.")
+		}
+		if let team = _appleID.teamID, _appleID.teamIsFree ?? true {
+			return String.localized("A free Apple ID can't register this app's bundle ID, so Assign adds .%@. That is separate from PPQ Protection. Switch to Certificate to change the name, icon, or other options.", arguments: team)
+		}
+		return String.localized("Apple ID signing keeps this app's bundle ID. Switch to Certificate to change the name, icon, or other options.")
+	}
+
 	private var _footerLine: String {
 		switch _method {
 		case .appleID:
@@ -348,7 +374,7 @@ extension SigningView {
 			Text(String.localized("Sign with"))
 		} footer: {
 			if _method == .appleID {
-				Text(String.localized("Apple ID signing uses the app as is. Switch to Certificate to apply the changes below."))
+				Text(_appleIDFooter)
 			}
 		}
 	}

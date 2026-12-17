@@ -150,4 +150,78 @@ final class DeveloperServicesClient {
 		}
 		return encoded
 	}
+
+	/// Creates any missing app groups and returns their portal ids. Identifiers the team refuses are skipped.
+	func ensureApplicationGroups(teamID: String, identifiers: [String]) async throws -> [String] {
+		try await ensureRecords(teamID: teamID, identifiers: identifiers, list: "ios/listApplicationGroups.action", add: "ios/addApplicationGroup.action", read: ResignEntitlements.applicationGroupRecords)
+	}
+
+	func enableAppGroups(teamID: String, appIDID: String) async throws {
+		_ = try await send("ios/updateAppId.action", ["teamId": teamID, "appIdId": appIDID, "APG3427HIY": true])
+	}
+
+	func assignApplicationGroups(teamID: String, appIDID: String, portalIDs: [String]) async throws {
+		guard !portalIDs.isEmpty else { return }
+		_ = try await send("ios/assignApplicationGroupToAppId.action", ["teamId": teamID, "appIdId": appIDID, "applicationGroups": portalIDs])
+	}
+
+	/// Creates any missing iCloud containers and returns their portal ids.
+	func ensureCloudContainers(teamID: String, identifiers: [String]) async throws -> [String] {
+		try await ensureRecords(teamID: teamID, identifiers: identifiers, list: "ios/listCloudContainers.action", add: "ios/addCloudContainer.action", read: ResignEntitlements.cloudContainerRecords)
+	}
+
+	func enableICloud(teamID: String, appIDID: String) async throws {
+		_ = try await send("ios/updateAppId.action", ["teamId": teamID, "appIdId": appIDID, "iCloud": true])
+	}
+
+	func assignCloudContainers(teamID: String, appIDID: String, portalIDs: [String]) async throws {
+		guard !portalIDs.isEmpty else { return }
+		_ = try await send("ios/assignCloudContainerToAppId.action", ["teamId": teamID, "appIdId": appIDID, "cloudContainers": portalIDs])
+	}
+
+	private func ensureRecords(
+		teamID: String,
+		identifiers: [String],
+		list: String,
+		add: String,
+		read: ([String: Any]) -> [(portalID: String, identifier: String)]
+	) async throws -> [String] {
+		var wanted: [String] = []
+		for identifier in identifiers where !identifier.isEmpty && !wanted.contains(identifier) { wanted.append(identifier) }
+		var known: [String: String] = [:]
+		if let listed = try? await send(list, ["teamId": teamID]) {
+			for record in read(listed) { known[record.identifier] = record.portalID }
+		}
+		var portalIDs: [String] = []
+		var lastError: Error?
+		for identifier in wanted.prefix(15) {
+			if let existing = known[identifier] {
+				portalIDs.append(existing)
+				continue
+			}
+			do {
+				let created = try await send(add, ["teamId": teamID, "identifier": identifier, "name": Self.portalName(identifier)])
+				guard let portal = read(created).first(where: { $0.identifier == identifier })?.portalID ?? read(created).first?.portalID else {
+					continue
+				}
+				known[identifier] = portal
+				portalIDs.append(portal)
+			} catch {
+				lastError = error
+			}
+		}
+		if portalIDs.isEmpty, let lastError { throw lastError }
+		return portalIDs
+	}
+
+	/// Apple accepts letters, digits and spaces in these names.
+	private static func portalName(_ identifier: String) -> String {
+		let tail = identifier.split(separator: ".").suffix(3).joined(separator: " ")
+		let cleaned = String(tail.map { ch -> Character in
+			(ch.isASCII && (ch.isLetter || ch.isNumber || ch == " ")) ? ch : " "
+		})
+		let trimmed = cleaned.split(separator: " ").joined(separator: " ")
+		let name = trimmed.isEmpty ? "Assign" : "Assign " + trimmed
+		return String(name.prefix(48))
+	}
 }

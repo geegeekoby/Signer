@@ -24,7 +24,7 @@ struct SigningOptionsView: View {
 					temporaryValue: temporaryOptions?.ppqProtection
 				)
 			} footer: {
-				Text(.localized("Enabling any protection will append a random string to the bundleidentifiers of the apps you sign, this is to ensure your Apple ID does not get flagged by Apple. However, when using a signing service you can ignore this."))
+				Text(.localized("When this is on, Assign appends the random string from the menu above to the bundle identifier of apps you sign with a certificate whose profile has PPQ checking. It does not add your Apple team ID. A free Apple ID adds the team ID on its own, even when this is off."))
 			}
 		}
 		
