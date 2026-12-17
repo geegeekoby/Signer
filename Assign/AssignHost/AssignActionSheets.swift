@@ -192,23 +192,30 @@ struct RunInAssignSheet: View {
 
 struct AssignAppsView: View {
 	@ObservedObject private var manager = AssignAppsManager.shared
-	@State private var lastError = AssignAppsManager.shared.lastLaunchError
 	@State private var directJob: DirectInstallJob?
+	@State private var showAppleID = false
 
 	var body: some View {
 		Form {
-			if let lastError {
+			if let status = manager.status {
+				Section { HStack { ProgressView(); Text(status) } }
+			}
+			if let lastError = manager.launchError {
 				Section(String.localized("Last launch failed")) {
 					AssignIssueCard(issue: AssignIssue(raw: lastError)) {
-						if AssignIssue(raw: lastError).fix == .resignAssign {
+						switch AssignIssue(raw: lastError).fix {
+						case .resignAssign:
 							directJob = DirectInstallJob(kind: .refreshAssign, app: nil, title: "Assign")
+						case .appleID:
+							showAppleID = true
+						default:
+							break
 						}
 					}
 					.listRowInsets(EdgeInsets())
 					.listRowBackground(Color.clear)
 					Button(String.localized("Dismiss")) {
 						manager.clearLastError()
-						self.lastError = nil
 					}
 				}
 			}
@@ -239,10 +246,11 @@ struct AssignAppsView: View {
 			}
 		}
 		.sheet(item: $directJob) { job in DirectInstallSheet(job: job) }
+		.background(NavigationLink(destination: AppleIDView(), isActive: $showAppleID) { EmptyView() }.hidden())
 		.onAppear {
 			// After Re-sign Assign, Assign comes back with a new profile; drop the old certificate error.
-			if let e = lastError, AssignIssue(raw: e).fix == .resignAssign {
-				if manager.certificateErrorIsStale { manager.clearLastError(); lastError = nil }
+			if let e = manager.launchError, AssignIssue(raw: e).fix == .resignAssign {
+				if manager.certificateErrorIsStale { manager.clearLastError() }
 				else if UserDefaults.standard.stringArray(forKey: "AssignHost.lastErrorHostSerials") == nil { manager.noteCertificateError() }
 			}
 		}

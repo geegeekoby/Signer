@@ -21,6 +21,8 @@ struct AssignHostedApp: Codable, Identifiable, Hashable {
 	var dataPath: String
 	/// Notification method for this app: "off" | "local" | "cloud".
 	var notify: String? = nil
+	/// Serial of the certificate this copy was signed with. Nil for a copy signed by an older Assign.
+	var signerSerial: String? = nil
 }
 
 @MainActor
@@ -29,14 +31,26 @@ final class AssignAppsManager: ObservableObject {
 
 	@Published private(set) var apps: [AssignHostedApp] = []
 	@Published var status: String?
+	/// Shown on the Assign Apps screen without waiting for a relaunch.
+	@Published var launchError: String?
 
 	private let fm = FileManager.default
 	private var docs: URL { URL.documentsDirectory }
 	private var root: URL { docs.appendingPathComponent("Assign Apps", isDirectory: true) }
 	private var indexURL: URL { root.appendingPathComponent("apps.plist") }
 
-	var lastLaunchError: String? { UserDefaults.standard.string(forKey: "AssignHost.lastError") }
-	func clearLastError() { UserDefaults.standard.removeObject(forKey: "AssignHost.lastError"); UserDefaults.standard.removeObject(forKey: Self.errorSerialsKey) }
+	var lastLaunchError: String? { launchError ?? UserDefaults.standard.string(forKey: "AssignHost.lastError") }
+	func clearLastError() {
+		UserDefaults.standard.removeObject(forKey: "AssignHost.lastError")
+		UserDefaults.standard.removeObject(forKey: Self.errorSerialsKey)
+		launchError = nil
+	}
+
+	private func recordLaunchError(_ message: String) {
+		UserDefaults.standard.set(message, forKey: "AssignHost.lastError")
+		launchError = message
+		if AssignIssue(raw: message).fix == .resignAssign { noteCertificateError() }
+	}
 
 	private static let errorSerialsKey = "AssignHost.lastErrorHostSerials"
 	/// Remembers which certificates Assign's own profile had when a certificate error was shown.
@@ -50,7 +64,10 @@ final class AssignAppsManager: ObservableObject {
 		return Set(then) != Set(AppleIDManager.hostProfileCertificateSerials())
 	}
 
-	private init() { load() }
+	private init() {
+		load()
+		launchError = UserDefaults.standard.string(forKey: "AssignHost.lastError")
+	}
 
 	private func load() {
 		guard let data = try? Data(contentsOf: indexURL),
@@ -65,7 +82,7 @@ final class AssignAppsManager: ObservableObject {
 	}
 
 	enum HostError: Error, LocalizedError {
-		case missingApp, patchFailed(Int32), signFailed, noBundleID, encrypted, hostCertificateMismatch
+		case missingApp, patchFailed(Int32), signFailed, noBundleID, encrypted, hostCertificateMismatch, needsAppleID
 		var errorDescription: String? {
 			switch self {
 			case .missingApp: return "The imported app's files could not be found."
@@ -73,7 +90,8 @@ final class AssignAppsManager: ObservableObject {
 			case .signFailed: return "Signing the app for Assign failed."
 			case .noBundleID: return "Assign has no bundle identifier."
 			case .encrypted: return "This IPA is encrypted (App Store copy). Apps that run inside Assign need a decrypted IPA."
-			case .hostCertificateMismatch: return "Assign itself is still signed with the computer installer's certificate, not the one this iPhone signs apps with, so iOS won't load apps inside it (assign-host-certificate)."
+			case .hostCertificateMismatch: return "Assign itself is still signed with a different certificate than the one this iPhone holds, so iOS won't load apps inside it (assign-host-certificate)."
+			case .needsAppleID: return "Sign in with the Apple ID that installed Assign before running an app inside it (assign-needs-apple-id)."
 			}
 		}
 	}
@@ -98,13 +116,14 @@ final class AssignAppsManager: ObservableObject {
 
 		status = .localized("Preparing executable…")
 		guard let bundle = Bundle(url: dest), let exec = bundle.executableURL else { throw HostError.missingApp }
+		if MachOGuestInspect.isEncrypted(at: exec) { throw HostError.encrypted }
 		let rc = AssignHostPatchExecutable(exec.path)
 		guard rc != -20 else { throw HostError.encrypted }
 		guard rc == 0 else { throw HostError.patchFailed(rc) }
 
-		try await sign(bundleAt: dest)
+		let serial = try await sign(bundleAt: dest)
 
-		let hosted = AssignHostedApp(
+		var hosted = AssignHostedApp(
 			id: id,
 			name: app.name ?? source.deletingPathExtension().lastPathComponent,
 			bundleIdentifier: app.identifier ?? "",
@@ -112,6 +131,7 @@ final class AssignAppsManager: ObservableObject {
 			bundlePath: relBundle,
 			dataPath: relData
 		)
+		hosted.signerSerial = serial
 		apps.removeAll { $0.id == id }
 		apps.append(hosted)
 		save()
@@ -119,41 +139,69 @@ final class AssignAppsManager: ObservableObject {
 		return hosted
 	}
 
-	/// Signs with a profile for Assign's own App ID (same team as the running Assign) when an Apple ID is
-	/// signed in; otherwise ad-hoc (only useful where the jailbreak relaxes code signing).
-	private func sign(bundleAt url: URL) async throws {
-		var keyPath = "", provisionPath = "", password = ""
-		var adhoc = true
-		if AppleIDManager.shared.signedInAppleID != nil {
-			guard let hostID = Bundle.main.bundleIdentifier else { throw HostError.noBundleID }
-			status = .localized("Getting Assign's signing identity…")
-			let identity = try await AppleIDManager.shared.prepareIdentity(originalBundleID: hostID, appName: "Assign", exactIdentifier: true)
-			// iOS only lets a process load code signed with a certificate listed in its own profile. Assign
-			// installed by the computer installer carries that computer's certificate, not this iPhone's.
-			let hostSerials = AppleIDManager.hostProfileCertificateSerials()
-			if let serial = identity.certificateSerial, !hostSerials.isEmpty, !hostSerials.contains(serial) {
-				throw HostError.hostCertificateMismatch
-			}
-			keyPath = Storage.shared.getFile(.certificate, from: identity.certificate)?.path ?? ""
-			provisionPath = Storage.shared.getFile(.provision, from: identity.certificate)?.path ?? ""
-			password = identity.certificate.password ?? ""
-			adhoc = false
+	/// Signs the guest with the certificate inside the running Assign, and with that profile's
+	/// entitlements. A different development certificate from the same Apple ID is not enough:
+	/// iOS rejects it at dlopen. This does not create or revoke a certificate.
+	/// - Returns: the certificate serial that was used, or nil for an ad-hoc signature.
+	@discardableResult
+	private func sign(bundleAt url: URL) async throws -> String? {
+		if let exec = Bundle(url: url)?.executableURL, MachOGuestInspect.isEncrypted(at: exec) {
+			throw HostError.encrypted
 		}
-		status = .localized("Signing…")
+		let hostSerials = AppleIDManager.hostProfileCertificateSerials()
+		let signedIn = AppleIDManager.shared.signedInAppleID != nil
+		let key = AppleIDManager.shared.savedDevelopmentKey()
+		switch GuestSignPlan.decide(encrypted: false, signedIn: signedIn, keySerial: key?.serial, hostSerials: hostSerials) {
+		case .encrypted:
+			throw HostError.encrypted
+		case .needsHostResign:
+			throw HostError.hostCertificateMismatch
+		case .needsAppleID:
+			throw HostError.needsAppleID
+		case .adhoc:
+			status = .localized("Signing…")
+			try await zsign(bundleAt: url, provisionPath: "", keyPath: "", entitlementsPath: "", adhoc: true)
+			return nil
+		case .signWithHost:
+			guard let key else { throw HostError.hostCertificateMismatch }
+			guard let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+				  let profile = try? Data(contentsOf: profileURL),
+				  let dict = ProvisionPlist.dictionary(from: profile),
+				  let entitlements = ProvisionPlist.entitlements(dict),
+				  let entData = try? PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
+			else { throw HostError.hostCertificateMismatch }
+			let tmp = fm.temporaryDirectory.appendingPathComponent("AssignGuestSign_\(UUID().uuidString)", isDirectory: true)
+			try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+			defer { try? fm.removeItem(at: tmp) }
+			let pemURL = tmp.appendingPathComponent("key.pem")
+			let entURL = tmp.appendingPathComponent("entitlements.plist")
+			try Data(key.pem.utf8).write(to: pemURL, options: .completeFileProtection)
+			try entData.write(to: entURL)
+			status = .localized("Signing with Assign's certificate…")
+			try await zsign(bundleAt: url, provisionPath: profileURL.path, keyPath: pemURL.path, entitlementsPath: entURL.path, adhoc: false)
+			return key.serial
+		}
+	}
+
+	private func zsign(bundleAt url: URL, provisionPath: String, keyPath: String, entitlementsPath: String, adhoc: Bool) async throws {
 		let path = url.path
+		let embed = adhoc ? nil : GuestSigning.embedDylibEntitlementsEnv
 		let ok: Bool = await withCheckedContinuation { cont in
 			DispatchQueue.global(qos: .userInitiated).async {
+				if let embed { setenv(embed, "1", 1) }
 				var success = false
-				_ = Zsign.sign(
+				let returned = Zsign.sign(
 					appPath: path,
 					provisionPath: provisionPath,
 					p12Path: keyPath,
-					p12Password: password,
+					p12Password: "",
+					entitlementsPath: entitlementsPath,
 					adhoc: adhoc,
 					removeProvision: true,
 					completion: { success = $0 }
 				)
-				cont.resume(returning: success)
+				if embed != nil { unsetenv(GuestSigning.embedDylibEntitlementsEnv) }
+				cont.resume(returning: returned || success)
 			}
 		}
 		guard ok else { throw HostError.signFailed }
@@ -166,19 +214,64 @@ final class AssignAppsManager: ObservableObject {
 		save()
 	}
 
-	/// Queues the app for Assign's next launch and restarts Assign into it.
+	/// Re-signs the guest with the running Assign's certificate when the copy on disk was signed
+	/// with another one, then restarts Assign into it. An encrypted guest or a certificate Assign
+	/// doesn't hold is reported here, instead of failing inside dlopen after the restart.
 	func launch(_ app: AssignHostedApp) {
-		var dict: [String: Any] = ["bundle": app.bundlePath, "data": app.dataPath]
-		let method = app.notify ?? "off"
+		Task { await _launch(app) }
+	}
+
+	private func _launch(_ app: AssignHostedApp) async {
+		let bundleURL = docs.appendingPathComponent(app.bundlePath)
+		guard let exec = Bundle(url: bundleURL)?.executableURL else {
+			recordLaunchError(HostError.missingApp.localizedDescription)
+			return
+		}
+		if MachOGuestInspect.isEncrypted(at: exec) {
+			recordLaunchError(HostError.encrypted.localizedDescription)
+			return
+		}
+		var current = app
+		let hostSerials = AppleIDManager.hostProfileCertificateSerials()
+		let hostTeam = hostTeamID()
+		let guestTeam = MachOGuestInspect.teamID(at: exec)
+		let serialOK = current.signerSerial.map { hostSerials.contains(SerialHex.normalize($0)) } ?? false
+		let teamOK = hostTeam == nil || guestTeam == hostTeam
+		if !serialOK || !teamOK {
+			do {
+				status = .localized("Signing with Assign's certificate…")
+				let serial = try await sign(bundleAt: bundleURL)
+				if let i = apps.firstIndex(where: { $0.id == current.id }) {
+					apps[i].signerSerial = serial
+					save()
+					current = apps[i]
+				}
+				status = nil
+			} catch {
+				status = nil
+				recordLaunchError(error.localizedDescription)
+				return
+			}
+		}
+		var dict: [String: Any] = ["bundle": current.bundlePath, "data": current.dataPath]
+		let method = current.notify ?? "off"
 		if method == "cloud" || method == "local", let token = NotificationsManager.shared.token {
 			dict["notifyBase"] = NotificationsManager.shared.base
 			dict["notifyToken"] = token
-			dict["notifyBundleId"] = app.bundleIdentifier
+			dict["notifyBundleId"] = current.bundleIdentifier
 			dict["notifyMethod"] = method
 		}
 		UserDefaults.standard.set(dict, forKey: "AssignHost.pendingLaunch")
 		UserDefaults.standard.synchronize()
 		AssignHostRelaunch()
+	}
+
+	private func hostTeamID() -> String? {
+		guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+			  let data = try? Data(contentsOf: url),
+			  let dict = ProvisionPlist.dictionary(from: data)
+		else { return nil }
+		return ProvisionPlist.teamID(dict)
 	}
 
 	/// Launch a hosted app by id (used by the assign://run?id= deep link).

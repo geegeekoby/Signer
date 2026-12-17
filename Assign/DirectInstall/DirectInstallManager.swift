@@ -196,6 +196,11 @@ final class DirectInstallManager: ObservableObject {
 	// MARK: Install
 	/// Archives a signed app and installs it with installation_proxy. Throws DirectInstallError with installd details.
 	func install(_ app: AppInfoPresentable, viewModel: InstallerStatusViewModel) async throws {
+		let vpn = await checkVPNNow()
+		updatePairingState()
+		if let blocker = ReinstallGate.blocker(paired: hasPairing, vpnReady: vpn.isReady) {
+			throw DirectInstallError.message(ReinstallGate.message(blocker))
+		}
 		// Keep the WireGuard responder (and the upload) alive if the user leaves Assign mid-install.
 		WireGuardLoopback.shared.ensureRunning()
 		let bg = _BackgroundTaskBox()
@@ -272,6 +277,7 @@ final class DirectInstallManager: ObservableObject {
 			originalBundleID: original,
 			appName: app.name ?? "App",
 			exactIdentifier: isAssign,
+			replacingHost: isAssign,
 			companions: companions
 		)
 		var options = OptionsManager.shared.options
@@ -351,8 +357,16 @@ final class DirectInstallManager: ObservableObject {
 	}
 
 	private func _reinstallAssign(from remote: URL?, viewModel: InstallerStatusViewModel) async throws {
-		refreshStatus = remote == nil ? .localized("Packing Assign…") : .localized("Downloading the update…")
+		refreshStatus = .localized("Checking the connection to this iPhone…")
 		defer { refreshStatus = nil }
+		// Sign only after the phone can actually be installed to. Otherwise Assign signs, the
+		// install never starts, and the screen stays where it was with no error.
+		let vpn = await checkVPNNow()
+		updatePairingState()
+		if let blocker = ReinstallGate.blocker(paired: hasPairing, vpnReady: vpn.isReady) {
+			throw DirectInstallError.message(ReinstallGate.message(blocker))
+		}
+		refreshStatus = remote == nil ? .localized("Packing Assign…") : .localized("Downloading the update…")
 		let fm = FileManager.default
 		let work = fm.temporaryDirectory.appendingPathComponent("AssignSelf_\(UUID().uuidString)", isDirectory: true)
 		try fm.createDirectory(at: work, withIntermediateDirectories: true)

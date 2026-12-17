@@ -38,7 +38,7 @@ struct AssignIssue: Equatable {
 			fix = .none
 		} else if e.contains("assign-host-certificate") || (e.contains("code signature invalid") && (e.contains("dlopen") || e.contains("load the app"))) {
 			title = .localized("Assign needs this iPhone's certificate")
-			cause = .localized("Assign is still signed with the certificate it was installed with, and iOS only loads apps inside Assign when both use this iPhone's certificate. Tap Re-sign Assign: Assign signs itself again with this iPhone's certificate and reinstalls (it closes when done; open it again), then run the app again. Updating Assign in the app does the same.")
+			cause = .localized("iOS only loads an app inside Assign when that app is signed with the exact certificate Assign itself is signed with. Tap Re-sign Assign. The loopback VPN has to be on and Assign has to be paired. Assign closes when the install finishes; open it again, then run the app.")
 			fix = .resignAssign
 		} else if e.contains("0xe8008015") || e.contains("applicationverificationfailed") || e.contains("valid provisioning profile") || e.contains("embedded.mobileprovision") {
 			// Checked first: these messages mention the profile and Apple ID, but the fix is a fresh signature.

@@ -11,10 +11,48 @@ f="$(dirname "$0")/../Zsign/src/bundle.cpp"
 bad='if (m_bRemoveProvision && strKey == "embedded.mobileprovision") {'
 good='if (!m_bRemoveProvision \&\& strKey == "embedded.mobileprovision") {'
 if grep -qF 'if (!m_bRemoveProvision && strKey == "embedded.mobileprovision") {' "$f"; then
-  echo "zsign already patched"; exit 0
+  echo "zsign provision flag already patched"
+else
+  grep -qF "$bad" "$f" || { echo "patch-zsign: expected line not found in $f" >&2; exit 1; }
+  sed -i.bak "s|if (m_bRemoveProvision && strKey == \"embedded.mobileprovision\") {|$good|" "$f"
+  rm -f "$f.bak"
+  grep -qF 'if (!m_bRemoveProvision && strKey == "embedded.mobileprovision") {' "$f" || { echo "patch-zsign: failed" >&2; exit 1; }
 fi
-grep -qF "$bad" "$f" || { echo "patch-zsign: expected line not found in $f" >&2; exit 1; }
-sed -i.bak "s|if (m_bRemoveProvision && strKey == \"embedded.mobileprovision\") {|$good|" "$f"
-rm -f "$f.bak"
-grep -qF 'if (!m_bRemoveProvision && strKey == "embedded.mobileprovision") {' "$f" || { echo "patch-zsign: failed" >&2; exit 1; }
+
+# Guests that run inside Assign are MH_DYLIB. Upstream zsign only embeds entitlements on
+# MH_EXECUTE, so a guest was sealed with an empty entitlement blob and iOS 26/27 rejected
+# it at dlopen ("code signature invalid") even when the certificate matched. When
+# ASSIGN_SIGN_DYLIB_ENTITLEMENTS=1, dylibs get the real entitlements too. Ordinary
+# installs leave the variable unset, so their frameworks are unchanged.
+python3 - "$f" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1]).resolve().parent
+arch = root / "archo.cpp"
+text = arch.read_text()
+old_ent = "ZSign::SlotBuildEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : strEmptyEntitlements, strEntitlementsSlot);\n\tZSign::SlotBuildDerEntitlements(IsExecute() ? pSignAsset->m_strEntitleData : \"\", strDerEntitlementsSlot);"
+new_ent = """const bool assignEmbedEntitlements = IsExecute() || (getenv("ASSIGN_SIGN_DYLIB_ENTITLEMENTS") != NULL && getenv("ASSIGN_SIGN_DYLIB_ENTITLEMENTS")[0] == '1');
+\tZSign::SlotBuildEntitlements(assignEmbedEntitlements ? pSignAsset->m_strEntitleData : strEmptyEntitlements, strEntitlementsSlot);
+\tZSign::SlotBuildDerEntitlements(assignEmbedEntitlements ? pSignAsset->m_strEntitleData : "", strDerEntitlementsSlot);"""
+old_flag = """\tif (NULL != strstr(strEntitlementsSlot.data() + 8, "<key>get-task-allow</key>")) {
+\t\t// TODO: Check if get-task-allow is actually set to true
+\t\tuExecSegFlags |= CS_EXECSEG_MAIN_BINARY | CS_EXECSEG_ALLOW_UNSIGNED;
+\t}"""
+new_flag = old_flag + """
+\tif (assignEmbedEntitlements && MH_EXECUTE != m_uFileType && strEntitlementsSlot.find("get-task-allow") != string::npos) {
+\t\tuExecSegFlags |= CS_EXECSEG_MAIN_BINARY | CS_EXECSEG_ALLOW_UNSIGNED;
+\t}"""
+marker = "assignEmbedEntitlements"
+if marker in text:
+    print("zsign dylib entitlements already patched")
+else:
+    if old_ent not in text or old_flag not in text:
+        sys.exit("patch-zsign: archo.cpp entitlement block not found")
+    text = text.replace(old_ent, new_ent, 1).replace(old_flag, new_flag, 1)
+    text = text.replace("strDerEntitlementsSlotSHA1,\n\t\t\tIsExecute(),", "strDerEntitlementsSlotSHA1,\n\t\t\tassignEmbedEntitlements,", 1)
+    text = text.replace("strDerEntitlementsSlotSHA256,\n\t\tIsExecute(),", "strDerEntitlementsSlotSHA256,\n\t\tassignEmbedEntitlements,", 1)
+    if text.count("assignEmbedEntitlements,") != 2:
+        sys.exit("patch-zsign: failed to point both code directories at assignEmbedEntitlements")
+    arch.write_text(text)
+    print("zsign dylib entitlements patched")
+PY
 echo "zsign patched"

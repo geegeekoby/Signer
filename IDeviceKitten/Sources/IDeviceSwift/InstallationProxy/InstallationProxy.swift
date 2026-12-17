@@ -27,8 +27,19 @@ public class InstallationProxy: Identifiable, ObservableObject {
 	}
 	
 	public func install(at url: URL, suspend: Bool = false) async throws {
-		try await Task.detached(priority: .utility) {
-			try await self._install(at: url, suspend: suspend)
+		setReplacing(suspend)
+		try await Task.detached(priority: .utility) { [self] in
+			try await withThrowingTaskGroup(of: Void.self) { group in
+				group.addTask {
+					try await self._install(at: url, suspend: suspend)
+				}
+				group.addTask {
+					try await Task.sleep(nanoseconds: 180_000_000_000)
+					throw DirectInstallError.message("The install timed out before it finished, so Assign was not reinstalled. Turn on the loopback VPN and try again.")
+				}
+				_ = try await group.next()
+				group.cancelAll()
+			}
 		}.value
 	}
 	
@@ -152,13 +163,12 @@ public class InstallationProxy: Identifiable, ObservableObject {
 		let options = plist_new_dict()
 		plist_dict_set_item(options, "PackageType", plist_new_string("Developer"))
 		defer { plist_free(options) }
-		
-		if suspend {
-			DispatchQueue.main.async {
-				UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
-			}
-		}
-		
+
+		// `suspend` means this install replaces the running Assign. Do not background the app yet:
+		// that freezes the thread waiting on installd, so the install never finishes and no error is shown.
+		// Quit only after installd has accepted the package (see the progress callback and the success path).
+		_ = SelfInstallExit.suspendBeforeInstall(replacingSelf: suspend)
+
 		let context = Unmanaged.passUnretained(self).toOpaque()
 		let installError = remotePath.withCString { cString in
 			installation_proxy_install_with_callback(
@@ -176,6 +186,9 @@ public class InstallationProxy: Identifiable, ObservableObject {
 		
 		try await Task.sleep(nanoseconds: 350_000_000)
 		await _set(.completed(.success(())))
+		if SelfInstallExit.exitAfterSuccess(replacingSelf: suspend) {
+			await MainActor.run { exit(0) }
+		}
 	}
 	
 	private func _set(_ status: InstallerStatusViewModel.InstallerStatus) async {
@@ -192,6 +205,25 @@ public class InstallationProxy: Identifiable, ObservableObject {
 		let installer = Unmanaged<InstallationProxy>.fromOpaque(context).takeUnretainedValue()
 		Task { @MainActor in
 			installer.viewModel.installProgress = Double(progress) / 100.0
+			// installd will not finish replacing the open app until this process leaves.
+			// 90 means the package is already on the phone; quitting here lets the install complete.
+			if SelfInstallExit.exitWhenProgress(replacingSelf: installer.isReplacing(), percent: progress) {
+				exit(0)
+			}
 		}
+	}
+
+	/// Whether this install replaces the running Assign. Written before the upload and read from installd's callback.
+	private let _replaceLock = NSLock()
+	private var _replacingSelf = false
+	private func setReplacing(_ value: Bool) {
+		_replaceLock.lock()
+		_replacingSelf = value
+		_replaceLock.unlock()
+	}
+	private func isReplacing() -> Bool {
+		_replaceLock.lock()
+		defer { _replaceLock.unlock() }
+		return _replacingSelf
 	}
 }

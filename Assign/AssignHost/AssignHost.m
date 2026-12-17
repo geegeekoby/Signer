@@ -175,6 +175,119 @@ void AssignHostRelaunch(void) {
 
 static id sh_mainBundle(id self, SEL _cmd) { return gAssignGuestBundle; }
 
+// Last check before dlopen. The Swift side normally catches these first; this covers a
+// pending launch that was queued by an older copy. An encrypted App Store binary and a
+// guest signed for a different team both come back from dlopen as "code signature invalid".
+static uint32_t sh_le32(const uint8_t *p) {
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint32_t sh_be32(const uint8_t *p) {
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static NSString *sh_team_in_blob(const uint8_t *blob, size_t size) {
+	if (size < 12 || sh_be32(blob) != 0xfade0cc0) return nil;
+	uint32_t count = sh_be32(blob + 8);
+	if (count > 64 || size < 12 + (size_t)count * 8) return nil;
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t type = sh_be32(blob + 12 + i * 8);
+		uint32_t slot = sh_be32(blob + 16 + i * 8);
+		if (type != 0 && type != 0x1000) continue;
+		if ((size_t)slot + 52 > size || sh_be32(blob + slot) != 0xfade0c02) continue;
+		if (sh_be32(blob + slot + 8) < 0x20200) continue;
+		uint32_t teamOff = sh_be32(blob + slot + 48);
+		if (teamOff < 52 || (size_t)slot + teamOff >= size) continue;
+		const char *s = (const char *)(blob + slot + teamOff);
+		size_t n = 0;
+		while (n < 32 && (size_t)slot + teamOff + n < size && s[n] != 0) n++;
+		if (n == 0) continue;
+		return [[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
+	}
+	return nil;
+}
+
+static void sh_scan_slice(const uint8_t *base, size_t size, BOOL *encrypted, NSString *__strong *team) {
+	if (size < sizeof(struct mach_header_64) || sh_le32(base) != MH_MAGIC_64) return;
+	const struct mach_header_64 *header = (const struct mach_header_64 *)base;
+	if ((size_t)header->sizeofcmds > size - sizeof(struct mach_header_64)) return;
+	const uint8_t *p = base + sizeof(struct mach_header_64);
+	const uint8_t *end = p + header->sizeofcmds;
+	uint64_t csOff = 0, csSize = 0;
+	for (uint32_t i = 0; i < header->ncmds && p + 8 <= end; i++) {
+		uint32_t cmd = sh_le32(p);
+		uint32_t cmdsize = sh_le32(p + 4);
+		if (cmdsize < 8 || p + cmdsize > end) return;
+		if (cmd == LC_ENCRYPTION_INFO_64 && cmdsize >= 24 && sh_le32(p + 16) != 0) *encrypted = YES;
+		if (cmd == LC_ENCRYPTION_INFO && cmdsize >= 20 && sh_le32(p + 16) != 0) *encrypted = YES;
+		if (cmd == LC_CODE_SIGNATURE && cmdsize >= 16) {
+			csOff = sh_le32(p + 8);
+			csSize = sh_le32(p + 12);
+		}
+		p += cmdsize;
+	}
+	if (*team == nil && csSize >= 20 && csOff < size && csSize <= size - csOff) {
+		size_t take = (size_t)MIN(csSize, (uint64_t)8192);
+		*team = sh_team_in_blob(base + csOff, take);
+	}
+}
+
+static NSString *sh_block_reason(const char *guestPath) {
+	int fd = open(guestPath, O_RDONLY);
+	if (fd < 0) return nil;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(struct mach_header_64)) { close(fd); return nil; }
+	size_t fileSize = (size_t)st.st_size;
+	void *map = mmap(NULL, fileSize, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (map == MAP_FAILED) return nil;
+	const uint8_t *bytes = map;
+	BOOL encrypted = NO;
+	NSString *guestTeam = nil;
+	uint32_t magic = sh_le32(bytes);
+	if (fileSize >= 8 && (sh_be32(bytes) == FAT_MAGIC || sh_be32(bytes) == FAT_CIGAM)) {
+		BOOL swap = sh_be32(bytes) == FAT_CIGAM;
+		uint32_t n = swap ? sh_le32(bytes + 4) : sh_be32(bytes + 4);
+		for (uint32_t i = 0; i < n && i < 8; i++) {
+			size_t at = 8 + (size_t)i * 20;
+			if (at + 20 > fileSize) break;
+			uint32_t cpu = swap ? sh_le32(bytes + at) : sh_be32(bytes + at);
+			uint32_t off = swap ? sh_le32(bytes + at + 8) : sh_be32(bytes + at + 8);
+			uint32_t sz = swap ? sh_le32(bytes + at + 12) : sh_be32(bytes + at + 12);
+			if (n > 1 && cpu != CPU_TYPE_ARM64) continue;
+			if ((size_t)off + 32 > fileSize || (size_t)off + sz > fileSize) continue;
+			sh_scan_slice(bytes + off, sz, &encrypted, &guestTeam);
+		}
+	} else if (magic == MH_MAGIC_64) {
+		sh_scan_slice(bytes, fileSize, &encrypted, &guestTeam);
+	}
+	NSString *hostTeam = nil;
+	BOOL hostEncrypted = NO;
+	const char *hostPath = _dyld_get_image_name(0);
+	if (!encrypted && hostPath) {
+		int hfd = open(hostPath, O_RDONLY);
+		if (hfd >= 0) {
+			struct stat hs;
+			if (fstat(hfd, &hs) == 0 && hs.st_size > 0) {
+				void *hmap = mmap(NULL, (size_t)hs.st_size, PROT_READ, MAP_PRIVATE, hfd, 0);
+				if (hmap != MAP_FAILED) {
+					sh_scan_slice(hmap, (size_t)hs.st_size, &hostEncrypted, &hostTeam);
+					(void)hostEncrypted;
+					munmap(hmap, (size_t)hs.st_size);
+				}
+			}
+			close(hfd);
+		}
+	}
+	munmap(map, fileSize);
+	if (encrypted) {
+		return @"This IPA is encrypted (App Store copy). Apps that run inside Assign need a decrypted IPA.";
+	}
+	if (hostTeam.length > 0 && (guestTeam.length == 0 || ![guestTeam isEqualToString:hostTeam])) {
+		return @"assign-host-certificate: this app is not signed with Assign's team, so iOS won't load it.";
+	}
+	return nil;
+}
+
 static void sh_fail(NSString *message) {
 	NSLog(@"[AssignHost] %@", message);
 	[NSUserDefaults.standardUserDefaults setObject:message forKey:kAssignHostLastError];
@@ -344,6 +457,9 @@ static void AssignHostBootstrap(int argc, char **argv, char **envp) {
 
 		char realExec[PATH_MAX];
 		if (!realpath(exec.fileSystemRepresentation, realExec)) strlcpy(realExec, exec.fileSystemRepresentation, sizeof(realExec));
+
+		NSString *blocked = sh_block_reason(realExec);
+		if (blocked) { sh_fail(blocked); return; }
 
 		void *handle = dlopen(realExec, RTLD_LAZY | RTLD_GLOBAL);
 		if (!handle) {

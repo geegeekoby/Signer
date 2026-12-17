@@ -242,7 +242,10 @@ final class AppleIDManager: ObservableObject {
 	}
 
 	/// Reuses Assign's development certificate for the team if Apple still lists it, otherwise makes a new one.
-	private func ensureCertificateKey(dev: DeveloperServicesClient, teamID: String) async throws -> Data {
+	/// `replacingHost` is set only by Re-sign Assign, which is about to install the new certificate over
+	/// the running copy. Every other caller leaves that certificate in place: revoking it (the Windows
+	/// installer names the machine "AssignInstaller") would make guests unloadable and leave nothing to reinstall.
+	private func ensureCertificateKey(dev: DeveloperServicesClient, teamID: String, replacingHost: Bool) async throws -> Data {
 		let account = "key.\(teamID)"
 		let certs = try await dev.listCerts(teamID: teamID)
 		if let stored = AppleIDKeychain.getCodable(StoredKey.self, account),
@@ -256,10 +259,20 @@ final class AppleIDManager: ObservableObject {
 		do {
 			serial = try await dev.submitCSR(teamID: teamID, csrPEM: csr, machineName: machineName)
 		} catch {
-			// Free accounts can hold very few development certs. Only revoke ones Assign itself made.
-			let ours = certs.filter { ($0.machineName ?? "").hasPrefix("Assign") || ($0.machineName ?? "").hasPrefix("Signer") }
-			guard !ours.isEmpty else { throw error }
-			for c in ours { try await dev.revokeCert(teamID: teamID, serial: c.serial) }
+			// Free accounts can hold very few development certs. Only revoke ones Assign itself made,
+			// and not the one this running copy was signed with unless we are replacing that copy.
+			let victims = HostCertPolicy.revocableSerials(
+				certs: certs.map { ($0.serial, $0.machineName) },
+				hostSerials: Self.hostProfileCertificateSerials(),
+				replacingHost: replacingHost
+			)
+			guard !victims.isEmpty else {
+				if !replacingHost && !Self.hostProfileCertificateSerials().isEmpty {
+					throw AppleIDError.developer(0, "This Apple ID's only development certificate is the one this copy of Assign was signed with. Re-sign Assign to replace it, then sign the app again. Assign did not revoke it (assign-host-certificate).")
+				}
+				throw error
+			}
+			for victim in victims { try await dev.revokeCert(teamID: teamID, serial: victim) }
 			serial = try await dev.submitCSR(teamID: teamID, csrPEM: csr, machineName: machineName)
 		}
 		AppleIDKeychain.setCodable(StoredKey(serial: serial, der: key.privateKeyDER), for: account)
@@ -272,10 +285,15 @@ final class AppleIDManager: ObservableObject {
 	static let freeTeamStrippedFolders = ["PlugIns", "Extensions", "Watch", "AppClips"]
 
 	/// Upper-case hex without leading zeros, so Apple's serial strings and certificate serial bytes compare equal.
-	nonisolated static func normalizeSerial(_ hex: String) -> String {
-		let up = hex.uppercased().filter { $0.isHexDigit }
-		let trimmed = String(up.drop(while: { $0 == "0" }))
-		return trimmed.isEmpty ? "0" : trimmed
+	nonisolated static func normalizeSerial(_ hex: String) -> String { SerialHex.normalize(hex) }
+
+	/// The development key saved for the signed-in team. Does not create or revoke a certificate.
+	func savedDevelopmentKey() -> (serial: String, pem: String)? {
+		let session = AppleIDKeychain.getCodable(StoredSession.self, "session")
+		guard let team = teamID ?? session?.teamID,
+			  let stored = AppleIDKeychain.getCodable(StoredKey.self, "key.\(team)")
+		else { return nil }
+		return (Self.normalizeSerial(stored.serial), CSRBuilder.pem(stored.der, label: "RSA PRIVATE KEY"))
 	}
 
 	/// Serials of the development certificates inside the running Assign's own embedded profile,
@@ -307,7 +325,7 @@ final class AppleIDManager: ObservableObject {
 	/// - Parameter targetDevice: when set, that device is registered on the team instead of this one (sign-only flow).
 	/// - Parameter companions: entitlements of the main binary and kept extensions, keyed by original bundle ID.
 	///   On a paid team, app groups and iCloud containers found there are registered before the profile is downloaded.
-	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false, targetDevice: (name: String, udid: String)? = nil, companions: [String: [String: Any]] = [:]) async throws -> AppleIDSigningIdentity {
+	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false, replacingHost: Bool = false, targetDevice: (name: String, udid: String)? = nil, companions: [String: [String: Any]] = [:]) async throws -> AppleIDSigningIdentity {
 		defer { status = nil; scheduleAppIDQuotaRefresh() }
 		status = .localized("Contacting Apple…")
 		let (dev, stored) = try await developerClient()
@@ -323,7 +341,7 @@ final class AppleIDManager: ObservableObject {
 		}
 
 		status = .localized("Preparing certificate…")
-		let keyDER = try await ensureCertificateKey(dev: dev, teamID: teamID)
+		let keyDER = try await ensureCertificateKey(dev: dev, teamID: teamID, replacingHost: replacingHost)
 
 		status = .localized("Creating App ID…")
 		let freeTeam = stored.teamIsFree ?? true
