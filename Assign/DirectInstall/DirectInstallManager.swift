@@ -288,7 +288,7 @@ final class DirectInstallManager: ObservableObject {
 		if normal, !isAssign, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
 			try await appleID.prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept, companions: companions)
 		}
-		NotificationsManager.shared.prepareSign(method: isAssign ? "off" : notifyMethod, bundleId: original)
+		NotificationsManager.shared.prepareSign(method: isAssign ? "off" : notifyMethod, bundleId: original, name: app.name)
 		appleID.status = .localized("Signing…")
 		try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
 			FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in

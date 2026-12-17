@@ -9,6 +9,12 @@
 import Foundation
 import UserNotifications
 
+/// Server-side Cloud check for one signed app. No session or recipe is included.
+struct CloudCheckStatus: Equatable {
+	var state: String
+	var detail: String
+}
+
 /// An app signed & installed by Assign, with the notification method chosen for it.
 struct SignedNotifyApp: Codable, Identifiable, Equatable {
 	var id: String { bundleId }
@@ -32,6 +38,9 @@ final class NotificationsManager: ObservableObject {
 	@Published private(set) var topic: String = ""
 	/// Sign & Install apps (not Run in Assign) that were registered with a notification method.
 	@Published private(set) var signedApps: [SignedNotifyApp] = []
+	/// Live Cloud check state from Assign Web, keyed by bundle ID. Empty until a refresh finishes.
+	@Published private(set) var checks: [String: CloudCheckStatus] = [:]
+	@Published private(set) var checksLoaded = false
 	private let signedKey = "Assign.notify.signedApps"
 
 	var base: String { d.string(forKey: baseKey) ?? Self.defaultBase }
@@ -72,9 +81,11 @@ final class NotificationsManager: ObservableObject {
 	}
 
 	/// Called before signing: Cloud bundles the compiled notifier dylib with this app's Assign Web details.
-	func prepareSign(method: String, bundleId: String?) {
+	func prepareSign(method: String, bundleId: String?, name: String? = nil) {
 		if method == "cloud", let token, let bundleId {
-			d.set(["base": base, "token": token, "bundleId": bundleId], forKey: "Assign.notify.pendingSign")
+			var cfg = ["base": base, "token": token, "bundleId": bundleId]
+			if let name, !name.isEmpty { cfg["name"] = name }
+			d.set(cfg, forKey: "Assign.notify.pendingSign")
 		} else {
 			d.removeObject(forKey: "Assign.notify.pendingSign")
 		}
@@ -146,6 +157,26 @@ final class NotificationsManager: ObservableObject {
 		if let click { body["click"] = click }
 		req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 		_ = try? await URLSession.shared.data(for: req)
+	}
+
+	/// Asks Assign Web how each Cloud app is being checked. The reply has no session or recipe.
+	func refreshChecks() async {
+		guard let tok = token, let url = URL(string: base + "/api/notify?op=status") else { return }
+		var req = URLRequest(url: url)
+		req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+		do {
+			let (data, resp) = try await URLSession.shared.data(for: req)
+			guard (resp as? HTTPURLResponse)?.statusCode == 200,
+				  let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+				  let apps = obj["apps"] as? [[String: Any]] else { return }
+			var next: [String: CloudCheckStatus] = [:]
+			for row in apps {
+				guard let id = row["bundleId"] as? String, let state = row["checkState"] as? String else { continue }
+				next[id] = CloudCheckStatus(state: state, detail: (row["detail"] as? String) ?? "")
+			}
+			checks = next
+			checksLoaded = true
+		} catch {}
 	}
 
 	/// Asks Assign Web to push a test notification to the paired ntfy topic. Returns a message to show.

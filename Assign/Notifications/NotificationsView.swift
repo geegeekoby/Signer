@@ -92,12 +92,13 @@ struct NotificationsView: View {
 						.labelsHidden()
 					}
 					NotifyMethodExplainer(method: app.notify ?? "off", bundleID: app.bundleIdentifier)
+					if (app.notify ?? "off") == "cloud" { cloudStatus(app.bundleIdentifier) }
 					}
 				}
 			} header: {
 				Text(String.localized("Run in Assign apps"))
 			} footer: {
-				Text(String.localized("Cloud pushes to your lock screen via ntfy. Instagram is checked while the app is closed; other apps send the alerts they post. Local shows on-device notifications while the app runs. A notification tap opens the app via assign://run."))
+				Text(String.localized("Cloud pushes to your lock screen via ntfy even when the app is closed. After you sign in once, Assign Web keeps checking. Apps that only use a live socket (Messenger, WhatsApp, Discord) can't be checked while closed. Local shows on-device notifications while the app runs. A notification tap opens the app via assign://run."))
 			}
 			Section {
 				if notify.signedApps.isEmpty {
@@ -117,6 +118,7 @@ struct NotificationsView: View {
 									tone: app.method == "cloud" ? .info : app.method == "local" ? .success : .neutral)
 					}
 					NotifyMethodExplainer(method: app.method, bundleID: app.bundleId)
+					if app.method == "cloud" { cloudStatus(app.bundleId) }
 					}
 				}
 			} header: {
@@ -127,6 +129,22 @@ struct NotificationsView: View {
 		}
 		.navigationTitle(String.localized("Notifications"))
 		.onAppear { notify.requestAuthorization() }
+		.task { await notify.refreshChecks() }
+	}
+
+	@ViewBuilder
+	private func cloudStatus(_ bundleId: String) -> some View {
+		let known = notify.checks[bundleId]
+		let text = known?.detail.isEmpty == false
+			? known!.detail
+			: (notify.checksLoaded
+				? String.localized("Waiting: open the app and sign in once so Assign Web can start checking.")
+				: String.localized("Asking Assign Web…"))
+		let quiet = known?.state == "active" || known?.state == "paused"
+		Text(text)
+			.font(.footnote)
+			.foregroundStyle(quiet ? Color.secondary : Color.orange)
+			.fixedSize(horizontal: false, vertical: true)
 	}
 
 	private func connect() {

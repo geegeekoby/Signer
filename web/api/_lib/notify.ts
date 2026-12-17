@@ -2,6 +2,7 @@
 // All state is a single AES-256-GCM sealed Blob (SIGNER_SECRET). Nothing secret is ever logged or returned.
 import { seal, open, randomId, signToken, verifyToken } from "./crypto.js";
 import { put, head, del, BlobNotFoundError, BlobPreconditionFailedError } from "@vercel/blob";
+import type { CheckRecipe } from "./recipe.js";
 
 const KEY = "state/notify.bin";
 
@@ -26,6 +27,13 @@ export type AppRecord = {
   expiredNotified?: boolean;
   backoffUntil?: number;   // throttle/challenge: skip until this time
   backoffNotified?: boolean;
+  // Generic Cloud apps (anything except the Instagram checker): one captured read request.
+  recipe?: CheckRecipe;
+  recipeKey?: string;
+  recipeAt?: number;
+  networkStyle?: "http" | "websocket" | "unknown";
+  digest?: string;
+  unsupportedNotified?: boolean;
 };
 
 export type NotifyConfig = {

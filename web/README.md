@@ -44,6 +44,7 @@ iPhone Safari ──► Vercel (web/api/*)  ──► Apple GrandSlam + develope
 `workflow_dispatch` only works for workflows on the default branch, so signing starts working once this PR is merged.
 
 ## Notes / limits
+* Cloud notifications replay one HTTPS read the app itself made (a check recipe) about once a minute, including while the app is swipe-killed. Instagram keeps its own checker. Apps that only use a long-lived websocket or MQTT connection and never make an HTTP poll (Messenger, WhatsApp, Discord style) cannot be checked reliably while closed; Assign Web marks those as unsupported. A Beeper or Matrix homeserver checker is not part of this.
 * Bundle IDs get `.<TEAMID>` appended; PlugIns/Extensions/Watch apps are stripped (each would need its own App ID).
 * Free Apple IDs: apps last 7 days, 10 App IDs per 7 days, 3 sideloaded apps at a time.
 * Assign revokes only development certs it created (machine name starting "Assign") when Apple's cert limit is hit.
