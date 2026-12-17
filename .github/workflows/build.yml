@@ -61,6 +61,14 @@ jobs:
             scripts/selftest/entitlements.swift
           /tmp/assign-entitlements
 
+      - name: Test guest signing and reinstall decisions
+        run: |
+          swiftc -O -o /tmp/assign-guest \
+            Assign/AssignHost/GuestSign.swift \
+            IDeviceKitten/Sources/IDeviceSwift/InstallationProxy/SelfInstallExit.swift \
+            scripts/selftest/guest.swift
+          /tmp/assign-guest
+
       - name: Test WireGuard responder against boringtun
         run: cargo test --release --manifest-path native/assign-wg/Cargo.toml
 

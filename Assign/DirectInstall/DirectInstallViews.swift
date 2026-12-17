@@ -30,6 +30,13 @@ struct DirectInstallJob: Identifiable {
 	var choiceLocked: Bool = false
 	/// Nil uses the default: on for a free Apple ID, off when re-signing Assign itself.
 	var freeAccountCompatibility: Bool? = nil
+
+	var kindIsSelfReplace: Bool {
+		switch kind {
+		case .refreshAssign, .updateAssign: return true
+		default: return false
+		}
+	}
 }
 
 // MARK: - Setup overview (Settings › On-device install)
@@ -207,7 +214,7 @@ struct DirectInstallSheet: View {
 						if !manager.isReady && !started {
 							_setupCard()
 						}
-						if case .updateAssign = job.kind, !finished {
+						if job.kindIsSelfReplace, !finished {
 							Label(String.localized("Assign closes when the install finishes. Open it again afterwards."), systemImage: "info.circle")
 								.font(.footnote).foregroundStyle(.secondary)
 								.frame(maxWidth: .infinity, alignment: .leading)
@@ -440,7 +447,7 @@ struct DirectInstallSheet: View {
 				AssignHaptics.success()
 			} catch {
 				appleID.status = nil
-				errorText = String(describing: error)
+				errorText = InstallFailureText.display(localized: (error as? LocalizedError)?.errorDescription, fallback: String(describing: error))
 				manager.noteInstallFailure(errorText ?? "")
 			}
 		}

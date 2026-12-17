@@ -21,7 +21,11 @@ IDevice installs; its `UDID` key) → MobileGestalt `UniqueDeviceID` (only works
 
 ## Assign Apps (run inside Assign)
 Library → long-press → **Run in Assign**. Assign copies the app to `Documents/Assign Apps`, removes extensions, turns the
-executable into a loadable image, signs it with a profile for Assign's own App ID (same team as the running Assign), then
-restarts into it. Only Assign counts toward the free account's 3-app / 10-App-ID limits.
-Requirement: Assign itself must be installed signed by the same Apple ID team (e.g. the IPA sideloaded with that Apple ID).
+executable into a loadable image, signs it with the certificate and entitlements inside the running Assign
+(the same certificate, not merely the same team), then restarts into it. Only Assign counts toward the free
+account's 3-app / 10-App-ID limits.
+Requirement: Assign itself must be signed with a certificate whose private key is on this iPhone. A copy
+installed by the computer installer is signed with that computer's certificate. Re-sign Assign (loopback VPN
+on, pairing file present) replaces it; Assign closes when the install finishes. An App Store IPA is FairPlay
+encrypted and is refused before it is signed.
 Limitations: no extensions, push, iCloud or app groups; the app shares Assign's Keychain group; CFBundle-level APIs still see Assign.
