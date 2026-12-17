@@ -44,8 +44,7 @@ enum AssignHomeScreen {
 				}
 			}
 		} catch {
-			UIAlertController.showAlertWithOk(title: .localized("Error"), message: .localized("Couldn't start the download for the Home Screen icon.") + "
-" + error.localizedDescription)
+			UIAlertController.showAlertWithOk(title: .localized("Error"), message: .localized("Couldn't start the download for the Home Screen icon.") + "\\n" + error.localizedDescription)
 		}
 	}
 
