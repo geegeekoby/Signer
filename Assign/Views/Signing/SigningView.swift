@@ -41,6 +41,8 @@ struct SigningView: View {
 	@State private var _signChoice: String? = nil
 	@State private var _extensions: [AppExtensionItem] = []
 	@State private var _extensionsOff: Set<String> = []
+	/// Identifier typed for Apple ID signing. Nil keeps the automatic one (with the .TEAMID fallback).
+	@State private var _appleIDCustomIdentifier: String? = nil
 
 	private var _notifyMethod: String {
 		switch _signChoice {
@@ -97,6 +99,7 @@ struct SigningView: View {
 		var options = OptionsManager.shared.options
 		options.freeAccountCompatibility = method == .appleID && AppleIDManager.shared.teamIsFree != false
 		__temporaryOptions = State(initialValue: options)
+		__appleIDCustomIdentifier = State(initialValue: AppleIDManager.identifierOverride(for: app.identifier))
 	}
 
 	/// On for a free Apple ID (and when the team isn't known yet). Off for a certificate or a paid team.
@@ -293,11 +296,12 @@ extension SigningView {
 				)
 			}
 			if _method == .appleID {
-				LabeledContent(.localized("Identifier")) {
-					Text(_appleIDIdentifier ?? .localized("Unknown"))
-						.foregroundStyle(.secondary)
-						.lineLimit(1)
-						.minimumScaleFactor(0.6)
+				_infoCell(.localized("Identifier"), desc: _appleIDIdentifier) {
+					SigningPropertiesView(
+						title: .localized("Identifier"),
+						initialValue: _appleIDIdentifier ?? (app.identifier ?? ""),
+						bindingValue: $_appleIDCustomIdentifier
+					)
 				}
 			} else {
 				_infoCell(.localized("Identifier"), desc: _temporaryOptions.appIdentifier ?? app.identifier) {
@@ -321,6 +325,8 @@ extension SigningView {
 	/// What Apple ID signing will actually install. A free team gets the team ID appended; a paid team does not.
 	private var _appleIDIdentifier: String? {
 		guard let original = app.identifier else { return nil }
+		if let custom = _appleIDCustomIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty { return custom }
+		if let remembered = AppleIDManager.rememberedIdentifier(for: original) { return remembered }
 		guard _appleID.signedInAppleID != nil, let team = _appleID.teamID else { return original }
 		return ResignEntitlements.signedBundleIdentifier(original: original, teamID: team, freeTeam: _appleID.teamIsFree ?? true)
 	}
@@ -330,9 +336,9 @@ extension SigningView {
 			return String.localized("Sign in with an Apple ID. A free account adds its team ID to the bundle identifier, separate from PPQ Protection. Switch to Certificate to change the name, icon, or other options.")
 		}
 		if let team = _appleID.teamID, _appleID.teamIsFree ?? true {
-			return String.localized("A free Apple ID can't register this app's bundle ID, so Assign adds .%@. That is separate from PPQ Protection. Switch to Certificate to change the name, icon, or other options.", arguments: team)
+			return String.localized("A free Apple ID can't register this app's bundle ID, so Assign adds .%@. That is separate from PPQ Protection. Tap Identifier to type your own.", arguments: team)
 		}
-		return String.localized("Apple ID signing keeps this app's bundle ID. Switch to Certificate to change the name, icon, or other options.")
+		return String.localized("Apple ID signing keeps this app's bundle ID. If Apple says it is taken, Assign adds your team ID. Tap Identifier to type your own.")
 	}
 
 	private var _footerLine: String {
@@ -514,6 +520,9 @@ extension SigningView {
 	private func _primaryAction() {
 		_errorText = nil
 		_applySignChoice()
+		if _method == .appleID {
+			AppleIDManager.setIdentifierOverride(_appleIDCustomIdentifier, for: app.identifier)
+		}
 		switch (_method, _target) {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {

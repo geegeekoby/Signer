@@ -320,6 +320,71 @@ final class AppleIDManager: ObservableObject {
 		ResignEntitlements.signedBundleIdentifier(original: original, teamID: teamID, freeTeam: freeTeam)
 	}
 
+	// MARK: App ID fallback
+	private static let resolvedIdentifiersKey = "Assign.appleID.resolvedBundleIDs"
+	private static let identifierOverridesKey = "Assign.appleID.bundleIDOverrides"
+
+	private static func stringMap(_ key: String) -> [String: String] {
+		(UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+	}
+
+	/// The identifier typed on the Sign screen for this app (Apple ID signing), if any.
+	static func identifierOverride(for original: String?) -> String? {
+		guard let original, !original.isEmpty else { return nil }
+		return stringMap(identifierOverridesKey)[original]
+	}
+
+	/// Saves (or clears, when empty or equal to the original) the identifier typed on the Sign screen.
+	static func setIdentifierOverride(_ value: String?, for original: String?) {
+		guard let original, !original.isEmpty else { return }
+		var all = stringMap(identifierOverridesKey)
+		let trimmed = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		if trimmed.isEmpty || trimmed == original {
+			all.removeValue(forKey: original)
+		} else {
+			all[original] = trimmed
+		}
+		UserDefaults.standard.set(all, forKey: identifierOverridesKey)
+	}
+
+	/// The identifier a previous fallback ended up registering for this app, so refreshes reuse it.
+	static func rememberedIdentifier(for original: String?) -> String? {
+		guard let original, !original.isEmpty else { return nil }
+		return stringMap(resolvedIdentifiersKey)[original]
+	}
+
+	static func rememberResolvedIdentifier(_ resolved: String?, for original: String) {
+		var all = stringMap(resolvedIdentifiersKey)
+		if let resolved, !resolved.isEmpty { all[original] = resolved } else { all.removeValue(forKey: original) }
+		UserDefaults.standard.set(all, forKey: resolvedIdentifiersKey)
+	}
+
+	/// True when Apple refused an identifier because another developer owns it.
+	static func isUnavailableIdentifierError(_ error: Error) -> Bool {
+		guard case AppleIDError.developer(let code, let message) = error else { return false }
+		if code == 9401 { return true }
+		return message.lowercased().contains("not available")
+	}
+
+	/// <identifier>.<TEAMID>, unless it already ends with the team ID.
+	static func teamSuffixedIdentifier(_ identifier: String, teamID: String) -> String {
+		ResignEntitlements.signedBundleIdentifier(original: identifier, teamID: teamID, freeTeam: true)
+	}
+
+	/// Registers (or reuses) an App ID. If Apple says the identifier is not available (9401), retries
+	/// with <identifier>.<TEAMID>, reusing that App ID when it already exists on the team.
+	func ensureAppIDWithFallback(dev: DeveloperServicesClient, teamID: String, name: String, identifier: String) async throws -> DevAppID {
+		do {
+			return try await dev.ensureAppID(teamID: teamID, name: name, identifier: identifier)
+		} catch {
+			guard Self.isUnavailableIdentifierError(error) else { throw error }
+			let fallback = Self.teamSuffixedIdentifier(identifier, teamID: teamID)
+			guard fallback != identifier else { throw error }
+			Logger.signing.info("App ID \(identifier, privacy: .public) is not available, using \(fallback, privacy: .public)")
+			return try await dev.ensureAppID(teamID: teamID, name: name, identifier: fallback)
+		}
+	}
+
 	/// Prepares a certificate + provisioning profile for one app and registers it with Assign's certificate store.
 	/// - Parameter exactIdentifier: use the identifier as-is (used for Assign's own App ID in host mode).
 	/// - Parameter targetDevice: when set, that device is registered on the team instead of this one (sign-only flow).
@@ -345,8 +410,24 @@ final class AppleIDManager: ObservableObject {
 
 		status = .localized("Creating App ID…")
 		let freeTeam = stored.teamIsFree ?? true
-		let identifier = exactIdentifier ? originalBundleID : bundleIdentifier(for: originalBundleID, teamID: teamID, freeTeam: freeTeam)
-		let appID = try await dev.ensureAppID(teamID: teamID, name: appName, identifier: identifier)
+		let defaultIdentifier = bundleIdentifier(for: originalBundleID, teamID: teamID, freeTeam: freeTeam)
+		let requested: String
+		if exactIdentifier {
+			requested = originalBundleID
+		} else if let custom = Self.identifierOverride(for: originalBundleID) {
+			requested = custom
+		} else if let remembered = Self.rememberedIdentifier(for: originalBundleID) {
+			requested = remembered
+		} else {
+			requested = defaultIdentifier
+		}
+		// One fallback for every signing path: a taken ID (9401 / "not available") becomes <id>.<TEAMID>,
+		// whether or not the team is already known to be free.
+		let appID = try await ensureAppIDWithFallback(dev: dev, teamID: teamID, name: appName, identifier: requested)
+		let identifier = appID.identifier
+		if !exactIdentifier {
+			Self.rememberResolvedIdentifier(identifier == defaultIdentifier ? nil : identifier, for: originalBundleID)
+		}
 
 		// Paid teams can register the groups and containers the profile is then allowed to grant.
 		// A free team cannot; the signer drops those entitlements after reading the profile.
@@ -455,7 +536,10 @@ final class AppleIDManager: ObservableObject {
 			guard let extID = item.bundleIdentifier else { continue }
 			let newID = extID.replacingOccurrences(of: originalBundleID, with: signedBundleID)
 			status = .localized("Preparing extension %@…", arguments: item.name)
-			let appID = try await dev.ensureAppID(teamID: teamID, name: item.name, identifier: newID)
+			let appID = try await ensureAppIDWithFallback(dev: dev, teamID: teamID, name: item.name, identifier: newID)
+			if appID.identifier != newID {
+				Logger.signing.error("Extension \(newID, privacy: .public) was registered as \(appID.identifier, privacy: .public)")
+			}
 			if stored.teamIsFree == false, !companions.isEmpty {
 				await registerSharedContainers(dev: dev, teamID: teamID, appIDID: appID.appIDID, companions: companions, originalBundleID: originalBundleID, signedBundleID: signedBundleID)
 			}
