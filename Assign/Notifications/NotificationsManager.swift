@@ -67,7 +67,7 @@ final class NotificationsManager: ObservableObject {
 	static func defaultMethod(bundleId: String?) -> String {
 		if let last = lastChoice(bundleId: bundleId) { return last }
 		let paired = NotificationsManager.shared.isPaired
-		if paired, let b = bundleId, b.hasPrefix("com.burbn.instagram") { return "cloud" }
+		if paired, NotifyMethodExplainer.accountCheckSupported(bundleID: bundleId) { return "cloud" }
 		return "off"
 	}
 

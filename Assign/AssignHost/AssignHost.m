@@ -219,10 +219,87 @@ static void sh_post_ingest(NSString *base, NSString *token, NSString *bundleId, 
 	[[NSURLSession.sharedSession dataTaskWithRequest:req] resume];
 }
 
+// Posts notifications the guest app itself created. The text is never logged.
+static void sh_post_ingest_events(NSString *base, NSString *token, NSString *bundleId, NSArray *events) {
+	NSURL *url = [NSURL URLWithString:[base stringByAppendingString:@"/api/notify?op=ingest"]];
+	if (!url || events.count == 0) return;
+	NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+	req.HTTPMethod = @"POST";
+	[req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
+	[req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+	req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"bundleId": bundleId, @"events": events} options:0 error:NULL];
+	if (req.HTTPBody) [[NSURLSession.sharedSession dataTaskWithRequest:req] resume];
+}
+
+// Cloud for an app other than Instagram: forward notifications the guest posts through iOS.
+// Instagram keeps the session capture below. Identifiers Assign itself uses are skipped.
+static NSString *shRelayBase, *shRelayToken, *shRelayBundle;
+static NSMutableSet<NSString *> *shRelaySent;
+static NSObject *shRelayLock;
+
+static NSString *sh_call_str(id obj, SEL sel) {
+	if (!obj || ![obj respondsToSelector:sel]) return nil;
+	id v = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+	return [v isKindOfClass:NSString.class] ? v : nil;
+}
+
+typedef void (*sh_add_req_imp)(id, SEL, id, id);
+static sh_add_req_imp sh_orig_add_req;
+
+static void sh_add_req(id self, SEL _cmd, id request, id completion) {
+	@autoreleasepool {
+		NSString *ident = sh_call_str(request, @selector(identifier));
+		if (ident.length == 0 || ![ident hasPrefix:@"Assign."]) {
+			id content = (request && [request respondsToSelector:@selector(content)]) ? ((id (*)(id, SEL))objc_msgSend)(request, @selector(content)) : nil;
+			NSString *title = [sh_call_str(content, @selector(title)) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+			NSString *body = [sh_call_str(content, @selector(body)) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+			if ((title.length || body.length) && shRelayBase.length && shRelayToken.length && shRelayBundle.length) {
+				NSString *key = [NSString stringWithFormat:@"%@\n%@\n%@", ident ?: @"", title ?: @"", body ?: @""];
+				BOOL fresh = NO;
+				@synchronized (shRelayLock) {
+					fresh = ![shRelaySent containsObject:key];
+					if (fresh) {
+						if (shRelaySent.count > 200) [shRelaySent removeAllObjects];
+						[shRelaySent addObject:key];
+					}
+				}
+				if (fresh) {
+					NSMutableDictionary *event = [NSMutableDictionary dictionary];
+					if (ident.length) event[@"id"] = ident;
+					if (title.length) event[@"title"] = title;
+					if (body.length) event[@"body"] = body;
+					sh_post_ingest_events(shRelayBase, shRelayToken, shRelayBundle, @[event]);
+				}
+			}
+		}
+	}
+	if (sh_orig_add_req) sh_orig_add_req(self, _cmd, request, completion);
+}
+
+static void sh_install_relay(NSString *base, NSString *token, NSString *bundleId) {
+	if (!shRelaySent) shRelaySent = [NSMutableSet set];
+	if (!shRelayLock) shRelayLock = [NSObject new];
+	shRelayBase = base;
+	shRelayToken = token;
+	shRelayBundle = bundleId;
+	dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_LAZY);
+	Class cls = NSClassFromString(@"UNUserNotificationCenter");
+	Method m = class_getInstanceMethod(cls, @selector(addNotificationRequest:withCompletionHandler:));
+	if (!m || sh_orig_add_req) return;
+	sh_orig_add_req = (sh_add_req_imp)method_getImplementation(m);
+	method_setImplementation(m, (IMP)sh_add_req);
+}
+
+static BOOL sh_is_instagram(NSString *bundleId) {
+	NSString *b = bundleId.lowercaseString;
+	return [b isEqualToString:@"com.burbn.instagram"] || [b hasPrefix:@"com.burbn.instagram."];
+}
+
 static void sh_start_capture(NSString *base, NSString *token, NSString *bundleId, NSString *method) {
 	if (base.length == 0 || token.length == 0 || bundleId.length == 0) return;
 	BOOL cloud = [method isEqualToString:@"cloud"];
 	if (!cloud) return; // Local watching is handled on the Swift side; nothing to capture here.
+	if (!sh_is_instagram(bundleId)) { sh_install_relay(base, token, bundleId); return; }
 	[NSThread detachNewThreadWithBlock:^{
 		NSString *last = nil;
 		while (1) {

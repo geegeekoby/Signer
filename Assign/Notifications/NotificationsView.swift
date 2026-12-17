@@ -97,7 +97,7 @@ struct NotificationsView: View {
 			} header: {
 				Text(String.localized("Run in Assign apps"))
 			} footer: {
-				Text(String.localized("Cloud pushes to your lock screen via ntfy even when the app is closed (Instagram first). Local shows on-device notifications while the app runs. A notification tap opens the app via assign://run."))
+				Text(String.localized("Cloud pushes to your lock screen via ntfy. Instagram is checked while the app is closed; other apps send the alerts they post. Local shows on-device notifications while the app runs. A notification tap opens the app via assign://run."))
 			}
 			Section {
 				if notify.signedApps.isEmpty {

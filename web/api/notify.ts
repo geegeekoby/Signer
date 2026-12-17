@@ -3,10 +3,11 @@
 import { json, isOwner } from "./_lib/http.js";
 import {
   loadCfg, loadOrCreateCfg, saveCfg, ntfyUrl, ntfyDeepLink, pushNtfy, pollInstagram, isCloudSupported, canonMethod,
+  freshCloudEvents, ingestKind,
   newPairCode, normaliseCode, savePairCode, takePairCode, newDeviceToken, isDevice,
 } from "./_lib/notify.js";
 import { errMsg } from "./_lib/http.js";
-import type { NotifyMethod } from "./_lib/notify.js";
+import type { CloudEvent, NotifyMethod } from "./_lib/notify.js";
 import { appIconUrl } from "./_lib/appicon.js";
 
 function op(req: Request): string { return new URL(req.url).searchParams.get("op") || ""; }
@@ -143,10 +144,38 @@ async function register(req: Request) {
 async function ingest(req: Request) {
   const c = await loadCfg();
   if (!isDevice(c, bearer(req))) return json({ error: "forbidden" }, 403);
-  const body = (await req.json().catch(() => ({}))) as { bundleId?: string; sessionid?: string; dsUserId?: string; bearer?: string };
+  const body = (await req.json().catch(() => ({}))) as { bundleId?: string; sessionid?: string; dsUserId?: string; bearer?: string; events?: CloudEvent[] };
   const bundleId = body.bundleId || "";
-  if (!isCloudSupported(bundleId)) return json({ error: "unsupported app" }, 400);
-  if (!body.sessionid && !body.bearer) return json({ error: "no auth" }, 400);
+  const kind = ingestKind(bundleId, body);
+  if (kind === "events") {
+    const { fresh, delivered } = freshCloudEvents(c.apps[bundleId]?.deliveredIds, (body.events || []).slice(0, 20));
+    const a = c.apps[bundleId] || { bundleId, method: "cloud" as NotifyMethod, updatedAt: 0 };
+    a.deliveredIds = delivered;
+    if (a.method === "off" || a.method === "normal") a.method = "cloud";
+    a.updatedAt = Date.now();
+    c.apps[bundleId] = a;
+    const paused = !!(a.backoffUntil && a.backoffUntil - Date.now() > 86400e3);
+    let pushed = 0;
+    if (a.method === "cloud" && !paused) {
+      const origin = new URL(req.url).origin;
+      const title = (a.name || bundleId).slice(0, 80);
+      const icon = await appIconUrl(bundleId, origin);
+      for (const e of fresh) {
+        const text = [e.title, e.body].filter(Boolean).join("\n").slice(0, 180);
+        if (!text) continue;
+        const ok = await pushNtfy(c.topic, { title, body: text, click: a.click, tags: "bell", icon });
+        if (ok) pushed++;
+      }
+    }
+    await saveCfg(c);
+    return json({ ok: true, pushed });
+  }
+  if (kind !== "session") {
+    // Same replies as before event ingest existed: an app the poller can't check is "unsupported",
+    // and a supported app with no session is "no auth".
+    if (!bundleId || !isCloudSupported(bundleId)) return json({ error: "unsupported app" }, 400);
+    return json({ error: "no auth" }, 400);
+  }
   const a = c.apps[bundleId] || { bundleId, method: "cloud" as NotifyMethod, updatedAt: 0 };
   a.sessionid = body.sessionid; a.dsUserId = body.dsUserId; a.bearer = body.bearer; a.sessionAt = Date.now();
   a.expired = false; a.expiredNotified = false;
@@ -212,6 +241,10 @@ async function poll(req: Request) {
         const f = fresh.apps[id]; if (!f) continue;
         f.expired = a.expired; f.expiredNotified = a.expiredNotified; f.backoffNotified = a.backoffNotified;
         if (!(f.backoffUntil && f.backoffUntil - Date.now() > 86400e3)) f.backoffUntil = a.backoffUntil; // keep an owner pause
+        if (a.deliveredIds?.length) {
+          const merged = new Set([...(f.deliveredIds || []), ...a.deliveredIds]);
+          f.deliveredIds = [...merged].slice(-200);
+        }
       }
       for (const [id, ts] of Object.entries(c.seen)) {
         // A missing key was deleted on purpose (a new Instagram session re-baselines). Don't put it back.
