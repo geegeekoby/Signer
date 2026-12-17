@@ -104,21 +104,6 @@ enum ReinstallGate {
 	}
 }
 
-enum SelfInstallExit {
-	/// Suspending or exiting before installd accepts the package freezes the process that is
-	/// reading installd's reply. The install never finishes and the screen shows no error.
-	static func suspendBeforeInstall(replacingSelf: Bool) -> Bool { _ = replacingSelf; return false }
-
-	/// Once installd has taken the package, Assign has to quit so iOS can replace the running copy.
-	static func exitAfterSuccess(replacingSelf: Bool) -> Bool { replacingSelf }
-
-	/// installd often waits until the app leaves before it reports Complete. Quit once the
-	/// upload is done and installd has started, not before.
-	static func exitWhenProgress(replacingSelf: Bool, percent: UInt64) -> Bool {
-		replacingSelf && percent >= 90
-	}
-}
-
 enum InstallFailureText {
 	static func display(localized: String?, fallback: String) -> String {
 		let primary = (localized ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
