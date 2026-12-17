@@ -28,6 +28,8 @@ struct DirectInstallJob: Identifiable {
 	var notifyMethod: String = "off"
 	/// True when the choice was already made on the Sign screen.
 	var choiceLocked: Bool = false
+	/// Nil uses the default: on for a free Apple ID, off when re-signing Assign itself.
+	var freeAccountCompatibility: Bool? = nil
 }
 
 // MARK: - Setup overview (Settings › On-device install)
@@ -191,6 +193,7 @@ struct DirectInstallSheet: View {
 	@State private var started = false
 	@State private var finished = false
 	@State private var guideStart: SetupStep.Item?
+	@State private var removedNote: AssignCompat.Report?
 
 	private var _working: Bool { started && !finished && errorText == nil }
 
@@ -211,6 +214,9 @@ struct DirectInstallSheet: View {
 						}
 						if started && errorText == nil {
 							_progress()
+						}
+						if finished, let removedNote, !removedNote.names.isEmpty {
+							_removedCard(removedNote)
 						}
 						if let errorText {
 							AssignIssueCard(issue: AssignIssue(raw: errorText)) {
@@ -356,6 +362,20 @@ struct DirectInstallSheet: View {
 		.accessibilityElement(children: .combine)
 	}
 
+	@ViewBuilder private func _removedCard(_ report: AssignCompat.Report) -> some View {
+		VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
+			Text(String.localized("Removed for this account")).font(AssignFont.label)
+			Text(report.names.joined(separator: ", "))
+				.font(.subheadline)
+			Text(report.message)
+				.font(.footnote)
+				.foregroundStyle(.secondary)
+		}
+		.padding(AssignTheme.Space.l)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.assignCardBackground()
+	}
+
 	@ViewBuilder private func _bottomBar() -> some View {
 		VStack {
 			if finished {
@@ -395,6 +415,8 @@ struct DirectInstallSheet: View {
 		started = true
 		finished = false
 		errorText = nil
+		removedNote = nil
+		AssignCompat.latest = nil
 		viewModel.uploadProgress = 0
 		viewModel.installProgress = 0
 		Task { @MainActor in
@@ -405,7 +427,7 @@ struct DirectInstallSheet: View {
 					try await manager.install(app, viewModel: viewModel)
 				case .appleID:
 					guard let app = job.app else { return }
-					try await manager.signWithAppleIDAndInstall(app, viewModel: viewModel, notifyMethod: notifyMethod)
+					try await manager.signWithAppleIDAndInstall(app, viewModel: viewModel, notifyMethod: notifyMethod, freeAccountCompatibility: job.freeAccountCompatibility)
 				case .refresh(let record):
 					try await manager.refresh(record, viewModel: viewModel)
 				case .refreshAssign:
@@ -414,6 +436,7 @@ struct DirectInstallSheet: View {
 					try await manager.updateAssign(release, viewModel: viewModel)
 				}
 				finished = true
+				removedNote = AssignCompat.latest
 				AssignHaptics.success()
 			} catch {
 				appleID.status = nil

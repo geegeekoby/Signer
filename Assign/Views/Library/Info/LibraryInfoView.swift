@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import NimbleExtensions
 import NimbleViews
 import Zsign
 
@@ -23,6 +24,7 @@ struct LibraryInfoView: View {
 				}
 				
 				_infoSection(for: app)
+				_removedSection(for: app)
 				_certSection(for: app)
 				_bundleSection(for: app)
 				_executableSection(for: app)
@@ -77,6 +79,21 @@ extension LibraryInfoView {
 		}
 	}
 	
+	@ViewBuilder
+	private func _removedSection(for app: AppInfoPresentable) -> some View {
+		if let report = AssignCompat.savedReport(for: app) {
+			Section {
+				ForEach(report.names, id: \.self) { name in
+					Text(name)
+				}
+			} header: {
+				Text(String.localized("Removed for this account"))
+			} footer: {
+				Text(report.message)
+			}
+		}
+	}
+
 	@ViewBuilder
 	private func _certSection(for app: AppInfoPresentable) -> some View {
 		if let cert = Storage.shared.getCertificate(from: app) {

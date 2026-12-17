@@ -153,6 +153,47 @@ check("wildcard match", ResignEntitlements.value("\(team).\(signedID)", matches:
 check("wildcard rejects another team", !ResignEntitlements.value("ABCD123456.\(originalID)", matches: "\(team).*"))
 check("exact match", ResignEntitlements.value("group.\(signedID)", matches: "group.\(signedID)"))
 
+let stripped = ResignEntitlements.strippedEntitlements(original: originalEntitlements, signed: resigned)
+check("stripped includes app groups", stripped.contains("com.apple.security.application-groups"))
+check("stripped includes icloud containers", stripped.contains("com.apple.developer.icloud-container-identifiers"))
+check("stripped includes kvstore", stripped.contains("com.apple.developer.ubiquity-kvstore-identifier"))
+check("stripped includes push", stripped.contains("aps-environment"))
+check("stripped omits keychain groups", !stripped.contains("keychain-access-groups"))
+check("stripped omits the application identifier", !stripped.contains("application-identifier"))
+check("stripped omits get-task-allow", !stripped.contains("get-task-allow"))
+
+var withSiri = originalEntitlements
+withSiri["com.apple.developer.siri"] = true
+let resignedSiri = ResignEntitlements.resign(
+	originalBundleID: originalID,
+	signedBundleID: signedID,
+	originalEntitlements: withSiri,
+	profileEntitlements: freeProfile,
+	teamID: team
+)
+let siriStripped = ResignEntitlements.strippedEntitlements(original: withSiri, signed: resignedSiri)
+check("stripped includes siri", siriStripped.contains("com.apple.developer.siri"))
+check("shim covers the free-account set", ResignEntitlements.compatibilityShims(for: siriStripped) == ["siri", "app-groups", "push", "icloud"])
+check("siri display name", ResignEntitlements.displayName(forEntitlement: "com.apple.developer.siri") == "Siri")
+check("push display name", ResignEntitlements.displayName(forEntitlement: "aps-environment") == "Push Notifications")
+check("unknown entitlement shortens", ResignEntitlements.displayName(forEntitlement: "com.apple.developer.example-feature") == "example-feature")
+check("false is not granted", !ResignEntitlements.isGranted(false))
+check("true is granted", ResignEntitlements.isGranted(true))
+check("empty array is not granted", !ResignEntitlements.isGranted([String]()))
+check("group list is granted", ResignEntitlements.isGranted(["group.\(originalID)"]))
+check("empty string is not granted", !ResignEntitlements.isGranted(""))
+
+let paidStripped = ResignEntitlements.strippedEntitlements(original: withSiri, signed: paid)
+check("paid keeps app groups", !paidStripped.contains("com.apple.security.application-groups"))
+check("paid keeps icloud containers", !paidStripped.contains("com.apple.developer.icloud-container-identifiers"))
+check("paid still drops push", paidStripped.contains("aps-environment"))
+check("paid still drops siri", paidStripped.contains("com.apple.developer.siri"))
+check("paid shims skip app groups", !ResignEntitlements.compatibilityShims(for: paidStripped).contains("app-groups"))
+check("paid shims keep siri and push", ResignEntitlements.compatibilityShims(for: paidStripped).contains("siri") && ResignEntitlements.compatibilityShims(for: paidStripped).contains("push"))
+
+let deniedSigned = resignedSiri.merging(["com.apple.developer.siri": false]) { $1 }
+check("explicit false counts as removed", ResignEntitlements.strippedEntitlements(original: withSiri, signed: deniedSigned).contains("com.apple.developer.siri"))
+
 print("entitlement self-test ok")
 }
 }

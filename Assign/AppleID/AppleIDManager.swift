@@ -369,7 +369,7 @@ final class AppleIDManager: ObservableObject {
 
 	// MARK: Sign & install
 	/// Prepares an identity for the app and signs it with Assign's normal pipeline. Calls completion on the main queue.
-	func signAndInstall(_ app: AppInfoPresentable, method: String = "off", completion: @escaping (Error?) -> Void) {
+	func signAndInstall(_ app: AppInfoPresentable, method: String = "off", freeAccountCompatibility: Bool? = nil, completion: @escaping (Error?) -> Void) {
 		Task { @MainActor in
 			do {
 				guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
@@ -384,6 +384,7 @@ final class AppleIDManager: ObservableObject {
 				options.removeProvisioning = false
 				options.mergeEntitlements = false
 				options.appEntitlementsFile = nil
+				options.freeAccountCompatibility = freeAccountCompatibility ?? identity.isFreeTeam
 				options.post_installAppAfterSigned = true
 				let normal = applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
 				if normal, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {

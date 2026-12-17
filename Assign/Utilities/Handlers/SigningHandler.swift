@@ -123,6 +123,11 @@ final class SigningHandler: NSObject {
 		if _options.mergeEntitlements && _options.appEntitlementsFile == nil {
 			try await _mergeEntitlements(for: movedAppPath, with: _options)
 		}
+
+		AssignCompat.latest = nil
+		if let originalBundleID {
+			_applyFreeAccountCompatibility(originalBundleID: originalBundleID, app: movedAppPath)
+		}
 		
 		let handler = ZsignHandler(appUrl: movedAppPath, options: _options, cert: appCertificate)
 		try await handler.disinject()
@@ -683,6 +688,34 @@ extension SigningHandler {
 		_options.appEntitlementsFile = tempEntitlementsURL
 	}
 	
+	/// Records entitlements the profile doesn't grant, and (when the toggle is on) injects
+	/// AssignCompat.dylib into the main app and any iOS extension that lost one of the
+	/// capabilities the helper knows how to soften.
+	private func _applyFreeAccountCompatibility(originalBundleID: String, app: URL) {
+		guard _options.signingOption == .default else {
+			AssignCompat.latest = nil
+			return
+		}
+		let profile: (teamID: String, entitlements: [String: Any])?
+		if let cert = appCertificate,
+		   let url = Storage.shared.getFile(.provision, from: cert),
+		   let data = try? Data(contentsOf: url) {
+			profile = ResignEntitlements.readProvision(data)
+		} else {
+			profile = nil
+		}
+		AssignCompat.apply(
+			app: app,
+			helperEnabled: _options.freeAccountCompatibility,
+			originalBundleID: originalBundleID,
+			signedBundleID: _options.appIdentifier ?? originalBundleID,
+			mainEntitlementsURL: _options.appEntitlementsFile,
+			profile: profile,
+			cachedEntitlements: _entitlementsByExecutable,
+			extensionProfiles: NormalSignPlan.shared.extensionProfiles
+		)
+	}
+
 	private func _enumerateFiles(at base: URL, where predicate: (String) -> Bool) -> [URL] {
 		guard let fileEnum = _fileManager.enumerator(atPath: base.path) else {
 			return []

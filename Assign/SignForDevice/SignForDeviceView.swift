@@ -15,10 +15,11 @@ import NimbleViews
 struct SignForDeviceSheet: View {
 	@Environment(\.dismiss) private var dismiss
 	let app: AppInfoPresentable
+	var freeAccountCompatibility: Bool? = nil
 
 	var body: some View {
 		NavigationView {
-			SignForDeviceView(app: app)
+			SignForDeviceView(app: app, freeAccountCompatibility: freeAccountCompatibility)
 				.toolbar {
 					ToolbarItem(placement: .cancellationAction) { Button(String.localized("Close")) { dismiss() } }
 				}
@@ -48,12 +49,16 @@ struct SignForDeviceView: View {
 	@State private var _working = false
 	@State private var _errorText: String?
 	@State private var _exported: URL?
+	@State private var _removed: AssignCompat.Report?
+	@State private var _compat: Bool
 	@State private var _knownImportedCount = 0
 	/// This iPhone's own UDID, as resolved on this screen (installer, pairing or manual).
 	@State private var _thisDeviceUDID: String? = DeviceUDID.resolve()?.udid
 
-	init(app: AppInfoPresentable? = nil) {
+	init(app: AppInfoPresentable? = nil, freeAccountCompatibility: Bool? = nil) {
 		_selected = app.map { AnyApp(base: $0) }
+		let fallback = AppleIDManager.shared.teamIsFree != false
+		__compat = State(initialValue: freeAccountCompatibility ?? fallback)
 	}
 
 	private var _targetUDID: String? {
@@ -130,11 +135,24 @@ struct SignForDeviceView: View {
 					} label: {
 						Label(String.localized("Share or save to Files"), systemImage: "square.and.arrow.up")
 					}
+					if let _removed, !_removed.names.isEmpty {
+						Text(_removed.names.joined(separator: ", "))
+							.font(.subheadline)
+						Text(_removed.message)
+							.font(.footnote)
+							.foregroundStyle(.secondary)
+					}
 				} header: {
 					Text(String.localized("Signed"))
 				} footer: {
 					Text(String.localized("Also saved in Settings › Open Archives. The app stops opening after 7 days, like any free Apple ID install."))
 				}
+			}
+
+			Section {
+				Toggle(String.localized("Free account compatibility"), isOn: $_compat)
+			} footer: {
+				Text(String.localized("On for a free Apple ID. Assign adds a small helper when Siri, App Groups, Push or iCloud have to be removed, so those calls don't crash the app."))
 			}
 
 			Section {
@@ -297,10 +315,14 @@ struct SignForDeviceView: View {
 		_working = true
 		_errorText = nil
 		_exported = nil
+		_removed = nil
+		AssignCompat.latest = nil
+		let compat = _compat
 		Task { @MainActor in
 			do {
-				let url = try await _appleID.signForDevice(app, target: (name: name, udid: udid))
+				let url = try await _appleID.signForDevice(app, target: (name: name, udid: udid), freeAccountCompatibility: compat)
 				_exported = url
+				_removed = AssignCompat.latest
 				AssignShareSheet.present([url])
 				await _loadDevices()
 			} catch {

@@ -14,7 +14,9 @@ struct SigningView: View {
 	@Environment(\.dismiss) var dismiss
 	@StateObject private var _optionsManager = OptionsManager.shared
 	
-	@State private var _temporaryOptions: Options = OptionsManager.shared.options
+	@State private var _temporaryOptions: Options
+	/// True once the user moves Free account compatibility, so a method change doesn't overwrite it.
+	@State private var _compatTouched = false
 	@State private var _temporaryCertificate: Int
 	@State private var _isAltPickerPresenting = false
 	@State private var _isFilePickerPresenting = false
@@ -89,8 +91,22 @@ struct SigningView: View {
 		__temporaryCertificate = State(initialValue: storedCert)
 		let hasCert = Storage.shared.getAllCertificates().count > 0
 		let signedIn = AppleIDManager.shared.signedInAppleID != nil
-		__method = State(initialValue: (signedIn || !hasCert || intent == .anotherDevice) ? .appleID : .certificate)
+		let method: _Method = (signedIn || !hasCert || intent == .anotherDevice) ? .appleID : .certificate
+		__method = State(initialValue: method)
 		__target = State(initialValue: (intent == .anotherDevice || intent == .share) ? .anotherDevice : .thisDevice)
+		var options = OptionsManager.shared.options
+		options.freeAccountCompatibility = method == .appleID && AppleIDManager.shared.teamIsFree != false
+		__temporaryOptions = State(initialValue: options)
+	}
+
+	/// On for a free Apple ID (and when the team isn't known yet). Off for a certificate or a paid team.
+	private var _compatDefault: Bool {
+		_method == .appleID && _appleID.teamIsFree != false
+	}
+
+	private func _applyCompatDefault() {
+		guard !_compatTouched else { return }
+		_temporaryOptions.freeAccountCompatibility = _compatDefault
 	}
 
 	private var _primaryTitle: String {
@@ -120,7 +136,10 @@ struct SigningView: View {
 				_customizationOptions(for: app)
 				_customizationProperties(for: app)
 				if _method == .appleID { _signChoiceSection() }
+				_compatibilitySection()
 			}
+			.onChange(of: _method) { _ in _applyCompatDefault() }
+			.onChange(of: _appleID.teamIsFree) { _ in _applyCompatDefault() }
 			.onAppear {
 				_extensions = AppExtensionScanner.extensions(in: app)
 				if let off = SignChoiceStore.extensionsOff(bundleId: app.identifier) { _extensionsOff = off }
@@ -170,6 +189,8 @@ struct SigningView: View {
 					placement: .topBarTrailing
 				) {
 					_temporaryOptions = OptionsManager.shared.options
+					_compatTouched = false
+					_temporaryOptions.freeAccountCompatibility = _compatDefault
 					appIcon = nil
 				}
 			}
@@ -182,7 +203,7 @@ struct SigningView: View {
 				if !urls.isEmpty { _method = .certificate }
 			}
 			.sheet(isPresented: $_isSignForDevicePresenting, onDismiss: { dismiss() }) {
-				SignForDeviceSheet(app: app)
+				SignForDeviceSheet(app: app, freeAccountCompatibility: _temporaryOptions.freeAccountCompatibility)
 			}
 			.sheet(item: $_directJob, onDismiss: { dismiss() }) { job in
 				DirectInstallSheet(job: job)
@@ -380,6 +401,23 @@ extension SigningView {
 	}
 
 	@ViewBuilder
+	private func _compatibilitySection() -> some View {
+		Section {
+			Toggle(isOn: Binding(
+				get: { _temporaryOptions.freeAccountCompatibility },
+				set: {
+					_temporaryOptions.freeAccountCompatibility = $0
+					_compatTouched = true
+				}
+			)) {
+				Label(String.localized("Free account compatibility"), systemImage: "lifepreserver")
+			}
+		} footer: {
+			Text(String.localized("On for a free Apple ID, off for a certificate or a paid team. When signing has to drop Siri, App Groups, Push or iCloud, Assign adds a small helper: Siri vocabulary calls do nothing, app groups get a folder inside the app, push reports a failure, and iCloud doesn't crash."))
+		}
+	}
+
+	@ViewBuilder
 	private func _signChoiceSection() -> some View {
 		Section {
 			SignChoiceCards(bundleID: app.identifier, choice: $_signChoice, extensions: _extensions, extensionsOff: $_extensionsOff)
@@ -480,11 +518,11 @@ extension SigningView {
 		case (.appleID, .thisDevice):
 			if _direct.isReady {
 				AssignHaptics.tap()
-				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: _notifyMethod, choiceLocked: true)
+				_directJob = DirectInstallJob(kind: .appleID, app: app, title: app.name ?? "App", notifyMethod: _notifyMethod, choiceLocked: true, freeAccountCompatibility: _temporaryOptions.freeAccountCompatibility)
 			} else {
 				_isSigning = true
 				let chosen = _notifyMethod
-				_appleID.signAndInstall(app, method: chosen) { error in
+				_appleID.signAndInstall(app, method: chosen, freeAccountCompatibility: _temporaryOptions.freeAccountCompatibility) { error in
 					_isSigning = false
 					if let error {
 						_errorText = error.localizedDescription
@@ -493,7 +531,7 @@ extension SigningView {
 							NotificationsManager.shared.recordSigned(bundleId: app.identifier, name: app.name ?? (app.identifier ?? "App"), method: chosen)
 						}
 						AssignHaptics.success()
-						dismiss()
+						_finishSigning()
 					}
 				}
 			}
@@ -557,8 +595,21 @@ extension SigningView {
 						NotificationCenter.default.post(name: Notification.Name("Assign.installApp"), object: nil)
 					}
 				}
-				dismiss()
+				_finishSigning()
 			}
 		}
+	}
+
+	/// Shows which entitlements were removed, then closes the sign screen.
+	private func _finishSigning() {
+		guard let report = AssignCompat.latest, !report.names.isEmpty else {
+			dismiss()
+			return
+		}
+		UIAlertController.showAlertWithOk(
+			title: String.localized("Removed for this account"),
+			message: report.names.joined(separator: "\n") + "\n\n" + report.message,
+			action: { dismiss() }
+		)
 	}
 }
