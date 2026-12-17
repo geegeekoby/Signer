@@ -202,7 +202,7 @@ static BOOL ANHasAuth(NSDictionary *headers, NSURL *url) {
 		if ([lk isEqualToString:@"authorization"] || [lk isEqualToString:@"cookie"]) return YES;
 		if ([lk hasPrefix:@"x-auth"] || [lk isEqualToString:@"x-access-token"] || [lk hasPrefix:@"x-session"] || [lk isEqualToString:@"x-token"]) return YES;
 	}
-	if (url && NSHTTPCookieStorage.sharedHTTPCookieStorage.cookiesForURL(url).count > 0) return YES;
+	if (url && [NSHTTPCookieStorage.sharedHTTPCookieStorage cookiesForURL:url].count > 0) return YES;
 	return NO;
 }
 
@@ -220,7 +220,7 @@ static NSString *ANSig(NSString *url, NSString *method, NSDictionary *headers) {
 static NSArray *ANCookiePointers(NSURL *url) {
 	if (!url) return @[];
 	NSMutableArray *out = [NSMutableArray array];
-	for (NSHTTPCookie *c in NSHTTPCookieStorage.sharedHTTPCookieStorage.cookiesForURL(url)) {
+	for (NSHTTPCookie *c in [NSHTTPCookieStorage.sharedHTTPCookieStorage cookiesForURL:url]) {
 		if (out.count >= 30) break;
 		if (c.name.length == 0 || c.domain.length == 0) continue;
 		NSMutableDictionary *row = [@{@"name": c.name, @"domain": c.domain} mutableCopy];
@@ -308,7 +308,7 @@ static void ANScore(NSString *urlString, NSString *method, NSDictionary *headers
 		NSMutableDictionary *hdrs = [headers mutableCopy] ?: [NSMutableDictionary dictionary];
 		if ([hdrs[@"Cookie"] length] == 0 && [hdrs[@"cookie"] length] == 0) {
 			NSMutableArray *pairs = [NSMutableArray array];
-			for (NSHTTPCookie *c in NSHTTPCookieStorage.sharedHTTPCookieStorage.cookiesForURL(url)) {
+			for (NSHTTPCookie *c in [NSHTTPCookieStorage.sharedHTTPCookieStorage cookiesForURL:url]) {
 				if (c.name.length && c.value.length) [pairs addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
 			}
 			if (pairs.count) hdrs[@"Cookie"] = [pairs componentsJoinedByString:@"; "];
