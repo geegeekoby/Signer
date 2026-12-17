@@ -117,7 +117,12 @@ enum InstallFailureText {
 enum GuestSigning {
 	/// Bumped when the way guests are signed changes, so copies signed by an older Assign are
 	/// re-signed before they run. 2: no dylib entitlements, fresh files after signing (2.13.19).
-	static let scheme = 2
+	/// 3: signed by Apple's Security.framework signer with 16 KiB pages (2.13.20).
+	static let scheme = 3
+
+	/// Read by the patched zsign. When it is "1", code directories use 16 KiB pages like Apple's
+	/// codesign does for arm64, instead of zsign's 4 KiB.
+	static let pageSize16Env = "ASSIGN_SIGN_PAGE16"
 
 	/// Read by the patched zsign. When it is "1", MH_DYLIB files get the real entitlements
 	/// instead of an empty blob. Assign keeps it unset for guests and ordinary installs.

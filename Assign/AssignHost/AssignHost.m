@@ -467,6 +467,8 @@ static void AssignHostBootstrap(int argc, char **argv, char **envp) {
 			NSString *raw = [NSString stringWithFormat:@"Couldn't load the app: %s", err ? err : "unknown error"];
 			// The team already matched (sh_block_reason), so this is the signature on this copy.
 			if (err && strstr(err, "code signature invalid")) raw = [@"assign-guest-signature: iOS rejected the signature on this copy of the app.\n\n" stringByAppendingString:raw];
+			NSString *diag = [defaults stringForKey:@"AssignHost.signDiag"];
+			if (diag.length) raw = [raw stringByAppendingFormat:@"\n\n%@", diag];
 			sh_fail(raw);
 			return;
 		}

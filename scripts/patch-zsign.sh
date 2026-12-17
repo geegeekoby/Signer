@@ -55,4 +55,24 @@ else:
     arch.write_text(text)
     print("zsign dylib entitlements patched")
 PY
+
+# zsign writes 4 KiB code pages. Apple's codesign uses 16 KiB pages for arm64, and iOS 27 on TXM
+# iPhones refuses a library signed with 4 KiB pages at dlopen (errno 1). When
+# ASSIGN_SIGN_PAGE16=1 (Assign sets it while signing apps that run inside it), use 16 KiB.
+sig="$(dirname "$0")/../Zsign/src/signing.cpp"
+python3 - "$sig" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+text = p.read_text()
+if "ASSIGN_SIGN_PAGE16" in text:
+    print("zsign page size already patched")
+else:
+    old = "\tcdHeader.pageSize = 12;"
+    if text.count(old) != 1:
+        sys.exit("patch-zsign: pageSize line not found in signing.cpp")
+    new = '\tcdHeader.pageSize = (getenv("ASSIGN_SIGN_PAGE16") != NULL && getenv("ASSIGN_SIGN_PAGE16")[0] == \'1\') ? 14 : 12;'
+    text = "#include <cstdlib>\n" + text.replace(old, new, 1)
+    p.write_text(text)
+    print("zsign page size patched")
+PY
 echo "zsign patched"

@@ -36,6 +36,10 @@ struct AssignIssue: Equatable {
 			title = .localized("This IPA is encrypted")
 			cause = .localized("App Store copies are encrypted and can't run inside Assign. Import a decrypted IPA of this app instead.")
 			fix = .none
+		} else if e.contains("assign-guest-selfcheck") {
+			title = .localized("Assign's signature check failed")
+			cause = .localized("Assign read back the signature it just wrote and it doesn't match the certificate Assign runs under. The details below say exactly what differs.")
+			fix = .resign
 		} else if e.contains("assign-guest-signature") || (!e.contains("assign-host-certificate") && e.contains("code signature invalid") && (e.contains("dlopen") || e.contains("load the app"))) {
 			title = .localized("iOS rejected this app's signature")
 			cause = .localized("Assign's certificate is fine, but iOS refused the signature on this copy of the app. Tap Re-sign: Assign signs a fresh copy and opens it. If it still fails, restart your iPhone (iOS can keep an old signature cached) and run it again.")
