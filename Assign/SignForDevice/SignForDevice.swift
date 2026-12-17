@@ -16,7 +16,7 @@ import IDeviceSwift
 extension AppleIDManager {
 	/// Registers the target device on the team, refreshes the App ID and profile so they include it,
 	/// signs the app with the team's development certificate and packs a signed IPA into Archives.
-	func signForDevice(_ app: AppInfoPresentable, target: (name: String, udid: String)) async throws -> URL {
+	func signForDevice(_ app: AppInfoPresentable, target: (name: String, udid: String), freeAccountCompatibility: Bool? = nil) async throws -> URL {
 		guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
 		// If Apple asks for a code part-way through, fail with a clear message rather than waiting for one.
 		unattended = true
@@ -27,6 +27,7 @@ extension AppleIDManager {
 		var options = OptionsManager.shared.options
 		options.appIdentifier = identity.bundleIdentifier
 		options.signingOption = .default
+		options.freeAccountCompatibility = freeAccountCompatibility ?? identity.isFreeTeam
 		options.post_installAppAfterSigned = false
 		let normal = applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
 		if normal, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {

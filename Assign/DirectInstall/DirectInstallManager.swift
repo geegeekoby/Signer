@@ -260,7 +260,7 @@ final class DirectInstallManager: ObservableObject {
 
 	// MARK: Sign with Apple ID + install
 	/// Signs a Library app with the signed-in Apple ID and installs it on this iPhone.
-	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel, notifyMethod: String = "off") async throws {
+	func signWithAppleIDAndInstall(_ app: AppInfoPresentable, isAssign: Bool = false, viewModel: InstallerStatusViewModel, notifyMethod: String = "off", freeAccountCompatibility: Bool? = nil) async throws {
 		guard var original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
 		// Updating or refreshing Assign must replace the copy that's installed, so sign it with exactly the
 		// running bundle ID (which may carry the team suffix), not the published IPA's plain ID.
@@ -282,6 +282,7 @@ final class DirectInstallManager: ObservableObject {
 		options.removeProvisioning = false
 		options.mergeEntitlements = false
 		options.appEntitlementsFile = nil
+		options.freeAccountCompatibility = isAssign ? false : (freeAccountCompatibility ?? identity.isFreeTeam)
 		options.post_installAppAfterSigned = false
 		let normal = appleID.applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
 		if normal, !isAssign, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {

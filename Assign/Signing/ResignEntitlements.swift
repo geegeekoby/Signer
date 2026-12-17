@@ -191,6 +191,102 @@ enum ResignEntitlements {
 		return provisionParts(plist)
 	}
 
+	/// Entitlement keys the original binary was granted that the signed plist no longer grants.
+	/// Rewritten identities (bundle id, team, keychain groups) are not treated as removed.
+	static func strippedEntitlements(original: [String: Any], signed: [String: Any]) -> [String] {
+		let ignored: Set<String> = [
+			"application-identifier",
+			"com.apple.developer.team-identifier",
+			"keychain-access-groups",
+			"get-task-allow",
+			"beta-reports-active",
+			"com.apple.developer.default-data-protection"
+		]
+		var removed: [String] = []
+		for key in original.keys.sorted() {
+			if ignored.contains(key) { continue }
+			if !isGranted(original[key]) { continue }
+			if isGranted(signed[key]) { continue }
+			removed.append(key)
+		}
+		return removed
+	}
+
+	/// True when a plist value actually enables the entitlement.
+	static func isGranted(_ value: Any?) -> Bool {
+		guard let value else { return false }
+		if let flag = value as? Bool { return flag }
+		if let text = value as? String { return !text.isEmpty }
+		if let list = value as? NSArray { return list.count > 0 }
+		if let number = value as? NSNumber {
+			let type = String(cString: number.objCType)
+			if type == "c" || type == "B" { return number.boolValue }
+			return true
+		}
+		// A Swift array stored as Any does not cast to [Any]. Mirror still sees it as a collection.
+		let mirror = Mirror(reflecting: value)
+		if mirror.displayStyle == .collection || mirror.displayStyle == .set { return !mirror.children.isEmpty }
+		return true
+	}
+
+	/// Capabilities the compatibility helper knows how to soften, in a stable order.
+	/// Anything else that was removed is still recorded, but left alone.
+	static func compatibilityShims(for stripped: [String]) -> [String] {
+		var found = Set<String>()
+		for key in stripped {
+			switch key {
+			case "com.apple.developer.siri":
+				found.insert("siri")
+			case "com.apple.security.application-groups":
+				found.insert("app-groups")
+			case "aps-environment":
+				found.insert("push")
+			case "com.apple.developer.icloud-services",
+			     "com.apple.developer.icloud-container-identifiers",
+			     "com.apple.developer.icloud-container-environment",
+			     "com.apple.developer.ubiquity-container-identifiers",
+			     "com.apple.developer.ubiquity-kvstore-identifier":
+				found.insert("icloud")
+			default:
+				break
+			}
+		}
+		return ["siri", "app-groups", "push", "icloud"].filter { found.contains($0) }
+	}
+
+	/// Short name for the sign result and the app details screen.
+	static func displayName(forEntitlement key: String) -> String {
+		switch key {
+		case "com.apple.developer.siri": return "Siri"
+		case "com.apple.security.application-groups": return "App Groups"
+		case "aps-environment": return "Push Notifications"
+		case "com.apple.developer.icloud-services": return "iCloud"
+		case "com.apple.developer.icloud-container-identifiers": return "iCloud Containers"
+		case "com.apple.developer.icloud-container-environment": return "iCloud Environment"
+		case "com.apple.developer.ubiquity-container-identifiers": return "iCloud Documents"
+		case "com.apple.developer.ubiquity-kvstore-identifier": return "iCloud Key-Value Store"
+		case "com.apple.developer.healthkit", "com.apple.developer.healthkit.access": return "Health"
+		case "com.apple.developer.homekit": return "HomeKit"
+		case "com.apple.developer.associated-domains": return "Associated Domains"
+		case "com.apple.developer.networking.wifi-info": return "Wi-Fi Information"
+		case "com.apple.developer.networking.HotspotConfiguration": return "Hotspot"
+		case "com.apple.developer.networking.networkextension": return "Network Extensions"
+		case "com.apple.developer.networking.vpn.api": return "VPN"
+		case "com.apple.developer.kernel.extended-virtual-addressing": return "Extended Virtual Addressing"
+		case "com.apple.developer.kernel.increased-memory-limit": return "Increased Memory Limit"
+		case "com.apple.developer.applesignin": return "Sign in with Apple"
+		case "com.apple.developer.in-app-payments": return "Apple Pay"
+		case "com.apple.developer.nfc.readersession.formats": return "NFC"
+		case "com.apple.developer.weatherkit": return "WeatherKit"
+		case "com.apple.developer.ClassKit-environment": return "ClassKit"
+		case "inter-app-audio": return "Inter-App Audio"
+		default:
+			let prefix = "com.apple.developer."
+			if key.hasPrefix(prefix) { return String(key.dropFirst(prefix.count)) }
+			return key
+		}
+	}
+
 	/// In-place replacement of keychain group strings (UTF-8 and UTF-16LE) under `directory`.
 	/// Only the 10-character team prefix changes, so Mach-O offsets stay valid.
 	static func patchKeychainGroups(in directory: URL, groups: [String], teamID: String) {

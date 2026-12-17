@@ -119,6 +119,9 @@ struct Options: Codable, Equatable {
 	var injectIntoExtensions: Bool
 	/// If app should merge entitlements with the binary.
 	var mergeEntitlements: Bool
+	/// Inject a helper when signing drops an entitlement a free account can't grant.
+	/// The sign screen turns this on for a free Apple ID and off for a certificate or paid team.
+	var freeAccountCompatibility: Bool
 
 	// MARK: Experiments
 	
@@ -166,6 +169,7 @@ struct Options: Codable, Equatable {
 		changeLanguageFilesForCustomDisplayName: false,
 		injectIntoExtensions: false,
 		mergeEntitlements: false,
+		freeAccountCompatibility: false,
 		
 		// MARK: Experiments
 		
