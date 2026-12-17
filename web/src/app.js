@@ -44,19 +44,15 @@ async function loadNotif() {
     const row = document.createElement('div'); row.className = 'app';
     let state = '', warn = false;
     if (m === 'cloud') {
-      if (!a.cloudSupported) { state = 'Alerts this app posts are sent through ntfy. Assign Web can only check an account while the app is closed for Instagram.'; }
-      else if (a.paused) state = 'Paused.';
-      else if (a.resting) { state = 'Instagram is rate-limiting. Checking pauses for a few minutes.'; warn = true; }
-      else if (a.expired) { state = 'Instagram sign-in expired. Open Instagram (signed by Assign) once to reconnect.'; warn = true; }
-      else if (!a.hasSession) { state = 'Waiting: open Instagram (signed by Assign) once so Assign Web can start checking.'; warn = true; }
-      else state = 'Checked about once a minute. Alerts arrive through ntfy.';
+      state = a.detail || 'Checked about once a minute. Alerts arrive through ntfy.';
+      warn = a.checkState === 'waiting' || a.checkState === 'reopen' || a.checkState === 'unsupported' || a.checkState === 'resting';
     } else if (m === 'local') state = 'On-device notifications from Assign.';
     else state = 'No Assign notifications. The app uses its own.';
     row.innerHTML = '<div class="nm"><b>' + escapeHtml(a.name) + '</b><div class="bid">' + escapeHtml(a.bundleId) + '</div><span class="badge ' + m + '">' + label[m] + '</span><div class="state' + (warn ? ' warn' : '') + '">' + escapeHtml(state) + '</div></div>';
     const acts = document.createElement('div'); acts.className = 'acts';
     const act = function (text, body, cls) { const b = document.createElement('button'); b.textContent = text; b.className = 'small ' + (cls || 'sec');
       b.onclick = async function () { $('notifErr').textContent = ''; b.disabled = true; try { await api('/api/notify', { method: 'POST', body: JSON.stringify(body) }); loadNotif(); } catch (e) { $('notifErr').textContent = e.message; b.disabled = false; } }; acts.append(b); };
-    if (m === 'cloud' && a.cloudSupported) act(a.paused ? 'Resume' : 'Pause', { action: a.paused ? 'resume' : 'pause', bundleId: a.bundleId });
+    if (m === 'cloud') act(a.paused ? 'Resume' : 'Pause', { action: a.paused ? 'resume' : 'pause', bundleId: a.bundleId });
     act('Remove', { action: 'remove', bundleId: a.bundleId });
     row.append(acts); L.append(row);
   }

@@ -390,11 +390,7 @@ final class AppleIDManager: ObservableObject {
 				if normal, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
 					try await prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept, companions: companions)
 				}
-				if method == "cloud", let token = NotificationsManager.shared.token {
-					UserDefaults.standard.set(["base": NotificationsManager.shared.base, "token": token, "bundleId": original], forKey: "Assign.notify.pendingSign")
-				} else {
-					UserDefaults.standard.removeObject(forKey: "Assign.notify.pendingSign")
-				}
+				NotificationsManager.shared.prepareSign(method: method, bundleId: original, name: app.name)
 				status = .localized("Signing…")
 				FR.signPackageFile(app, using: options, icon: nil, certificate: identity.certificate) { error in
 					DispatchQueue.main.async {

@@ -7,14 +7,29 @@ import {
   newPairCode, normaliseCode, savePairCode, takePairCode, newDeviceToken, isDevice,
 } from "./_lib/notify.js";
 import { errMsg } from "./_lib/http.js";
-import type { CloudEvent, NotifyMethod } from "./_lib/notify.js";
+import type { AppRecord, CloudEvent, NotifyConfig, NotifyMethod } from "./_lib/notify.js";
+import { applyCapture, checkState, describeCheck, replayRecipe } from "./_lib/recipe.js";
 import { appIconUrl } from "./_lib/appicon.js";
 
 function op(req: Request): string { return new URL(req.url).searchParams.get("op") || ""; }
 function bearer(req: Request): string { return (req.headers.get("authorization") || "").replace(/^Bearer /, ""); }
 
+function viewOf(a: AppRecord) {
+  const instagram = isCloudSupported(a.bundleId);
+  const state = checkState(a, instagram);
+  const backoffMs = a.backoffUntil ? a.backoffUntil - Date.now() : 0;
+  return {
+    bundleId: a.bundleId, name: a.name || a.bundleId, method: canonMethod(a.method),
+    cloudSupported: instagram, hasSession: !!(a.sessionid || a.bearer), hasRecipe: !!a.recipe,
+    networkStyle: a.networkStyle || (a.recipe ? "http" : "unknown"),
+    expired: state === "reopen", paused: backoffMs > 86400e3, resting: state === "resting",
+    checkState: state, detail: describeCheck(state, instagram), sessionAt: a.sessionAt || null,
+  };
+}
+
 export async function GET(req: Request) {
   if (op(req) === "poll") return poll(req);
+  if (op(req) === "status") return deviceStatus(req);
   if (op(req) === "open") { // plain link from the page: works even if the page script didn't run
     if (!isOwner(req)) return Response.redirect(new URL(req.url).origin + "/", 302);
     const c = await loadOrCreateCfg();
@@ -26,16 +41,15 @@ export async function GET(req: Request) {
   return json({
     topic: c.topic, ntfyUrl: ntfyUrl(c.topic), ntfyDeepLink: ntfyDeepLink(c.topic),
     devices: Object.keys(c.devices).length,
-    apps: Object.values(c.apps).sort((a, b) => b.updatedAt - a.updatedAt).map(a => {
-      const backoffMs = a.backoffUntil ? a.backoffUntil - Date.now() : 0;
-      return {
-        bundleId: a.bundleId, name: a.name || a.bundleId, method: canonMethod(a.method),
-        cloudSupported: isCloudSupported(a.bundleId), hasSession: !!(a.sessionid || a.bearer), expired: !!a.expired,
-        // A year-long backoff is the owner's Pause. A few minutes is Instagram rate-limiting.
-        paused: backoffMs > 86400e3, resting: backoffMs > 0 && backoffMs <= 86400e3, sessionAt: a.sessionAt || null,
-      };
-    }),
+    apps: Object.values(c.apps).sort((a, b) => b.updatedAt - a.updatedAt).map(viewOf),
   });
+}
+
+// Paired phone: the same public status, with no recipe, cookie, or session.
+async function deviceStatus(req: Request) {
+  const c = await loadCfg();
+  if (!isDevice(c, bearer(req))) return json({ error: "forbidden" }, 403);
+  return json({ apps: Object.values(c.apps).map(viewOf) });
 }
 
 async function testForm(req: Request) {
@@ -53,6 +67,7 @@ export async function POST(req: Request) {
     case "register": return register(req);
     case "test": return deviceTest(req);
     case "ingest": return ingest(req);
+    case "recipe": return capture(req);
     case "poll": return poll(req);
     default: return ownerAction(req);
   }
@@ -184,6 +199,65 @@ async function ingest(req: Request) {
   return json({ ok: true });
 }
 
+// --- Injected dylib uploads a check recipe, or reports that the app only uses a live socket ---
+async function capture(req: Request) {
+  const c = await loadCfg();
+  if (!isDevice(c, bearer(req))) return json({ error: "forbidden" }, 403);
+  const body = (await req.json().catch(() => ({}))) as { bundleId?: string };
+  const bundleId = body.bundleId || "";
+  if (!bundleId || bundleId.length > 200) return json({ error: "bundleId required" }, 400);
+  const a = c.apps[bundleId] || { bundleId, method: "cloud" as NotifyMethod, updatedAt: 0 };
+  const saved = applyCapture(a, body, Date.now());
+  if (!saved.ok) return json({ error: saved.error }, 400);
+  c.apps[bundleId] = a;
+  await saveCfg(c);
+  return json({ ok: true, checkState: checkState(a, isCloudSupported(bundleId)) });
+}
+
+// Non-Instagram Cloud apps: replay the captured read, or say the app is socket-only.
+async function pollGeneric(c: NotifyConfig, a: AppRecord, origin: string): Promise<{ pushed: number; checked: boolean; changed: boolean }> {
+  let pushed = 0, changed = false, checked = false;
+  const name = a.name || "This app";
+  if (a.backoffUntil && Date.now() < a.backoffUntil) return { pushed, checked, changed };
+  if (a.networkStyle === "websocket" && !a.recipe) {
+    if (!a.unsupportedNotified) {
+      await pushNtfy(c.topic, { title: "Assign", body: name + " only stays connected with a live socket, so Assign can't check it while it's closed. Open the app to see new messages.", tags: "warning", icon: await appIconUrl(a.bundleId, origin) });
+      a.unsupportedNotified = true;
+      changed = true;
+    }
+    return { pushed, checked, changed };
+  }
+  if (!a.recipe || a.expired) return { pushed, checked, changed };
+  checked = true;
+  const decision = await replayRecipe(a.recipe, a.digest);
+  if (decision.action === "skip") return { pushed, checked, changed };
+  if (decision.action === "throttle") {
+    a.backoffUntil = Date.now() + 5 * 60 * 1000;
+    if (!a.backoffNotified) {
+      await pushNtfy(c.topic, { title: "Assign", body: name + " is rate-limiting. Pausing its notifications for a few minutes.", tags: "hourglass", icon: await appIconUrl(null, origin) });
+      a.backoffNotified = true;
+    }
+    return { pushed, checked, changed: true };
+  }
+  if (decision.action === "reopen") {
+    a.expired = true;
+    if (!a.expiredNotified) {
+      await pushNtfy(c.topic, { title: "Assign", body: name + " sign-in expired. Open it once so Assign can capture a fresh session.", tags: "warning", priority: "high", icon: await appIconUrl(a.bundleId, origin) });
+      a.expiredNotified = true;
+    }
+    return { pushed, checked, changed: true };
+  }
+  if (a.expired || a.backoffUntil) { a.expired = false; a.expiredNotified = false; a.backoffUntil = undefined; a.backoffNotified = false; changed = true; }
+  if (decision.action === "baseline" || decision.action === "same") {
+    if (a.digest !== decision.digest) { a.digest = decision.digest; changed = true; }
+    return { pushed, checked, changed };
+  }
+  const ok = await pushNtfy(c.topic, { title: (a.name || "Assign").slice(0, 80), body: decision.preview, click: a.click, tags: "bell", icon: await appIconUrl(a.bundleId, origin) });
+  if (ok) pushed++;
+  a.digest = decision.digest;
+  return { pushed, checked, changed: true };
+}
+
 // --- Scheduled poll (CRON_SECRET) ---
 async function poll(req: Request) {
   const b = bearer(req);
@@ -191,8 +265,16 @@ async function poll(req: Request) {
   if (!okAuth) return json({ error: "forbidden" }, 403);
   const c = await loadCfg();
   let pushed = 0, checked = 0, changed = false;
+  const origin = new URL(req.url).origin;
   for (const a of Object.values(c.apps)) {
-    if (a.method !== "cloud" || !isCloudSupported(a.bundleId)) continue;
+    if (a.method !== "cloud") continue;
+    if (!isCloudSupported(a.bundleId)) {
+      const g = await pollGeneric(c, a, origin);
+      pushed += g.pushed;
+      if (g.checked) checked++;
+      if (g.changed) changed = true;
+      continue;
+    }
     if (!a.sessionid && !a.bearer) continue;
     if (a.backoffUntil && Date.now() < a.backoffUntil) continue; // throttled/challenge: resting
     checked++;
@@ -239,8 +321,14 @@ async function poll(req: Request) {
     if (fresh !== c) {
       for (const [id, a] of Object.entries(c.apps)) {
         const f = fresh.apps[id]; if (!f) continue;
-        f.expired = a.expired; f.expiredNotified = a.expiredNotified; f.backoffNotified = a.backoffNotified;
-        if (!(f.backoffUntil && f.backoffUntil - Date.now() > 86400e3)) f.backoffUntil = a.backoffUntil; // keep an owner pause
+        // A recipe captured while this poll was in flight wins over a replay of the old one.
+        const sameRecipe = f.recipeKey === a.recipeKey;
+        if (sameRecipe || isCloudSupported(id)) {
+          f.expired = a.expired; f.expiredNotified = a.expiredNotified; f.backoffNotified = a.backoffNotified;
+          if (!(f.backoffUntil && f.backoffUntil - Date.now() > 86400e3)) f.backoffUntil = a.backoffUntil; // keep an owner pause
+          if (sameRecipe) f.digest = a.digest;
+        }
+        if (a.unsupportedNotified) f.unsupportedNotified = true;
         if (a.deliveredIds?.length) {
           const merged = new Set([...(f.deliveredIds || []), ...a.deliveredIds]);
           f.deliveredIds = [...merged].slice(-200);

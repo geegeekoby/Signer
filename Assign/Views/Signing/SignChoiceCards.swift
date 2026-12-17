@@ -16,7 +16,6 @@ struct SignChoiceCards: View {
 	@ObservedObject private var notify = NotificationsManager.shared
 
 	private var cloudSupported: Bool { NotifyMethodExplainer.cloudSupported(bundleID: bundleID) }
-	private var accountCheck: Bool { NotifyMethodExplainer.accountCheckSupported(bundleID: bundleID) }
 	private var cloudBlocked: String? { NotifyMethodExplainer.cloudBlockReason(bundleID: bundleID) }
 	private var keptCount: Int { extensions.filter { !extensionsOff.contains($0.relativePath) }.count }
 	/// App IDs the ticked card would use at most (an App ID Apple already has for this app isn't counted again).
@@ -39,12 +38,8 @@ struct SignChoiceCards: View {
 			_card(
 				id: "cloud",
 				title: String.localized("Cloud"),
-				pros: accountCheck
-					? [String.localized("Uses 1 App ID"), String.localized("Alerts even when the app is closed or your phone is locked")]
-					: [String.localized("Uses 1 App ID"), String.localized("Alerts the app posts are delivered through ntfy")],
-				cons: accountCheck
-					? [String.localized("Extensions are removed"), String.localized("Needs Assign paired with Assign Web and ntfy installed"), String.localized("Alerts can take up to about a minute"), String.localized("The small icon on each alert is ntfy's")]
-					: [String.localized("Extensions are removed"), String.localized("Needs Assign paired with Assign Web and ntfy installed"), String.localized("Assign Web can't check this app's account while it's closed"), String.localized("In-app banners that never become notifications aren't sent"), String.localized("The small icon on each alert is ntfy's")],
+				pros: [String.localized("Uses 1 App ID"), String.localized("Alerts even when the app is closed or your phone is locked")],
+				cons: [String.localized("Extensions are removed"), String.localized("Needs Assign paired with Assign Web and ntfy installed"), String.localized("Alerts can take up to about a minute"), String.localized("The small icon on each alert is ntfy's"), String.localized("Live-socket apps (Messenger, WhatsApp, Discord) can't be checked while closed")],
 				disabled: !cloudSupported,
 				note: cloudBlocked.map { String.localized($0) } ?? (notify.isPaired ? nil : String.localized("Pair in Settings › Notifications first"))
 			)

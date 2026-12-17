@@ -204,7 +204,7 @@ struct FirstLaunchSetupView: View {
 				.buttonStyle(AssignSecondaryButtonStyle())
 			}
 		case .ntfy:
-			Text(String.localized("Only for apps you sign with Cloud (Instagram). Connect Assign to Assign Web, then subscribe to your topic in the free ntfy app."))
+			Text(String.localized("For apps you sign with Cloud. Connect Assign to Assign Web, then subscribe to your topic in the free ntfy app. After you sign in to the app once, Assign Web checks it while it's closed. Apps that only use a live socket, such as Messenger, WhatsApp, or Discord, can't be checked that way."))
 				.font(.footnote).foregroundStyle(.secondary)
 			if !done {
 				HStack {

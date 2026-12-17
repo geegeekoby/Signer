@@ -15,7 +15,7 @@ struct NotifyMethodExplainer: View {
 	@ObservedObject private var notify = NotificationsManager.shared
 
 	/// Cloud can be chosen for any app that has a bundle ID. Account checking while the app
-	/// is closed is a separate, narrower capability (`accountCheckSupported`).
+	/// is closed uses a captured read request. Instagram keeps its own checker.
 	static func cloudBlockReason(bundleID: String?) -> String? {
 		guard let b = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty else {
 			return "This app has no bundle ID, so Cloud isn't available"
@@ -27,8 +27,8 @@ struct NotifyMethodExplainer: View {
 		cloudBlockReason(bundleID: bundleID) == nil
 	}
 
-	/// Assign Web knows how to check this account while the app is closed. Free teams sign
-	/// Instagram as com.burbn.instagram.<TEAMID>, so the base ID and any suffix both count.
+	/// Instagram is checked with its own session cookie. Free teams sign it as
+	/// com.burbn.instagram.<TEAMID>, so the base ID and any suffix both count.
 	static func accountCheckSupported(bundleID: String?) -> Bool {
 		guard let b = bundleID?.lowercased() else { return false }
 		return b == "com.burbn.instagram" || b.hasPrefix("com.burbn.instagram.")
@@ -63,10 +63,7 @@ struct NotifyMethodExplainer: View {
 		switch method {
 		case "cloud":
 			if let reason = Self.cloudBlockReason(bundleID: bundleID) { return reason }
-			if Self.accountCheckSupported(bundleID: bundleID) {
-				return "Assign Web checks your account about once a minute and pushes alerts through the ntfy app. Works when the app is closed or your phone is locked. Needs Assign paired with Assign Web and ntfy installed. Alerts can take up to a minute, and the small icon is ntfy's. Your login is stored encrypted on your Assign server."
-			}
-			return "Alerts this app posts through iOS are sent to Assign Web and pushed through the ntfy app, including when your phone is locked. Assign Web can't check this app's account while it's closed (that's Instagram), so an alert only goes out when the app posts it. Needs Assign paired with Assign Web and ntfy installed. The small icon is ntfy's."
+			return "After you sign in once, Assign Web repeats one read request from the app about once a minute and pushes alerts through ntfy. That works when the app is closed or your phone is locked. Needs Assign paired with Assign Web and ntfy installed. Alerts can take up to a minute, and the small icon is ntfy's. The session is stored encrypted on your Assign server. Apps that only keep a live socket open, such as Messenger, WhatsApp, or Discord, can't be checked this way while they're closed."
 		case "local":
 			return "The app checks while it's running and shows alerts straight on this iPhone. Nothing goes through a server and no ntfy is needed. iOS pauses apps soon after you leave them, so you'll only get alerts while it's open or just closed."
 		default:
