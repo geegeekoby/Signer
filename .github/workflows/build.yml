@@ -54,6 +54,13 @@ jobs:
             scripts/selftest/main.swift
           /tmp/assign-selftest
 
+      - name: Test bundle ID and entitlement rewrite
+        run: |
+          swiftc -O -o /tmp/assign-entitlements \
+            Assign/Signing/ResignEntitlements.swift \
+            scripts/selftest/entitlements.swift
+          /tmp/assign-entitlements
+
       - name: Test WireGuard responder against boringtun
         run: cargo test --release --manifest-path native/assign-wg/Cargo.toml
 

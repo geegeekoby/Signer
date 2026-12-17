@@ -29,6 +29,9 @@ final class SigningHandler: NSObject {
 	// throw an error
 	var appIcon: UIImage?
 	var appCertificate: CertificatePair?
+	/// Original entitlements read before keychain strings are patched, keyed by executable path.
+	private var _entitlementsByExecutable: [String: [String: Any]] = [:]
+	private var _resignedBundleID: (original: String, signed: String)?
 	
 	init(app: AppInfoPresentable, options: Options = OptionsManager.shared.options) {
 		self._app = app
@@ -64,6 +67,7 @@ final class SigningHandler: NSObject {
 		else {
 			throw SigningFileHandlerError.infoPlistNotFound
 		}
+		let originalBundleID = infoDictionary["CFBundleIdentifier"] as? String
 		
 		if
 			let identifier = _options.appIdentifier,
@@ -113,6 +117,9 @@ final class SigningHandler: NSObject {
 		// iOS "26" (19) needs special treatment
 		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
 		
+		if _options.appEntitlementsFile == nil, let originalBundleID {
+			_applyProfileEntitlements(originalBundleID: originalBundleID, app: movedAppPath)
+		}
 		if _options.mergeEntitlements && _options.appEntitlementsFile == nil {
 			try await _mergeEntitlements(for: movedAppPath, with: _options)
 		}
@@ -416,9 +423,13 @@ extension SigningHandler {
 					  let profile = profiles[id] else { continue }
 				let tmp = _fileManager.temporaryDirectory.appendingPathComponent("AssignExt_\(UUID().uuidString).mobileprovision")
 				try profile.write(to: tmp)
-				defer { try? _fileManager.removeItem(at: tmp) }
+				let entitlementsURL = _extensionEntitlementsFile(bundle: bundle, profile: profile)
+				defer {
+					try? _fileManager.removeItem(at: tmp)
+					if let entitlementsURL { try? _fileManager.removeItem(at: entitlementsURL) }
+				}
 				var ok = false
-				_ = Zsign.sign(appPath: bundle.relativePath, provisionPath: tmp.path, p12Path: keyPath, p12Password: certificate.password ?? "", removeProvision: true, completion: { ok = $0 })
+				_ = Zsign.sign(appPath: bundle.relativePath, provisionPath: tmp.path, p12Path: keyPath, p12Password: certificate.password ?? "", entitlementsPath: entitlementsURL?.path ?? "", removeProvision: true, completion: { ok = $0 })
 				if !ok || !_fileManager.fileExists(atPath: bundle.appendingPathComponent("embedded.mobileprovision").path) {
 					throw SigningFileHandlerError.signFailed
 				}
@@ -476,6 +487,93 @@ extension SigningHandler {
 		}
 	}
 	
+	/// When the bundle ID or team changes, sign with entitlements the provisioning profile actually
+	/// grants: the app's own keychain group, the original groups under the new team, and only the
+	/// app groups / iCloud containers that ended up in the profile.
+	private func _applyProfileEntitlements(originalBundleID: String, app: URL) {
+		guard let signedBundleID = _options.appIdentifier else { return }
+		guard let cert = appCertificate,
+			  let provURL = Storage.shared.getFile(.provision, from: cert),
+			  let provData = try? Data(contentsOf: provURL),
+			  let profile = ResignEntitlements.readProvision(provData)
+		else { return }
+		let executables = _embeddedExecutables(in: app)
+		var allGroups: [String] = []
+		for exec in executables {
+			let entitlements = BundleEntitlements.read(executable: exec)
+			_entitlementsByExecutable[exec.path] = entitlements
+			allGroups.append(contentsOf: ResignEntitlements.strings(entitlements["keychain-access-groups"]))
+		}
+		let mainEntitlements = BundleEntitlements.readApp(app)
+		guard ResignEntitlements.needsResign(originalBundleID: originalBundleID, signedBundleID: signedBundleID, originalEntitlements: mainEntitlements, teamID: profile.teamID) else { return }
+		_resignedBundleID = (originalBundleID, signedBundleID)
+		let resigned = ResignEntitlements.resign(
+			originalBundleID: originalBundleID,
+			signedBundleID: signedBundleID,
+			originalEntitlements: mainEntitlements,
+			profileEntitlements: profile.entitlements,
+			teamID: profile.teamID
+		)
+		guard let plist = try? PropertyListSerialization.data(fromPropertyList: resigned, format: .xml, options: 0) else { return }
+		let url = _uniqueWorkDir.appendingPathComponent("entitlements.plist")
+		do {
+			try plist.write(to: url, options: .atomic)
+			_options.appEntitlementsFile = url
+		} catch {
+			Logger.signing.error("Couldn't write resigned entitlements: \(error.localizedDescription, privacy: .public)")
+			return
+		}
+		_rewriteSupportPlists(in: app, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: profile.teamID)
+		ResignEntitlements.patchKeychainGroups(in: app, groups: allGroups, teamID: profile.teamID)
+		Logger.signing.info("Rewrote entitlements for \(signedBundleID, privacy: .public) under team \(profile.teamID, privacy: .public)")
+	}
+
+	private func _extensionEntitlementsFile(bundle: URL, profile: Data) -> URL? {
+		guard let parsed = ResignEntitlements.readProvision(profile),
+			  let signed = (NSDictionary(contentsOf: bundle.appendingPathComponent("Info.plist")) as? [String: Any])?["CFBundleIdentifier"] as? String,
+			  let pair = _resignedBundleID
+		else { return nil }
+		let original = signed.replacingOccurrences(of: pair.signed, with: pair.original)
+		let exec = Bundle(url: bundle)?.executableURL
+		let entitlements = exec.flatMap { _entitlementsByExecutable[$0.path] } ?? exec.map { BundleEntitlements.read(executable: $0) } ?? [:]
+		guard ResignEntitlements.needsResign(originalBundleID: original, signedBundleID: signed, originalEntitlements: entitlements, teamID: parsed.teamID) else { return nil }
+		let resigned = ResignEntitlements.resign(
+			originalBundleID: original,
+			signedBundleID: signed,
+			originalEntitlements: entitlements,
+			profileEntitlements: parsed.entitlements,
+			teamID: parsed.teamID
+		)
+		guard let data = try? PropertyListSerialization.data(fromPropertyList: resigned, format: .xml, options: 0) else { return nil }
+		let url = _uniqueWorkDir.appendingPathComponent("ext-\(UUID().uuidString).plist")
+		do {
+			try data.write(to: url, options: .atomic)
+			return url
+		} catch {
+			return nil
+		}
+	}
+
+	private func _embeddedExecutables(in app: URL) -> [URL] {
+		var urls: [URL] = []
+		if let exec = Bundle(url: app)?.executableURL { urls.append(exec) }
+		for bundle in _enumerateFiles(at: app, where: { $0.hasSuffix(".app") || $0.hasSuffix(".appex") }) {
+			if let exec = Bundle(url: bundle)?.executableURL { urls.append(exec) }
+		}
+		return urls
+	}
+
+	private func _rewriteSupportPlists(in app: URL, originalBundleID: String, signedBundleID: String, teamID: String) {
+		let bundles = [app] + _enumerateFiles(at: app, where: { $0.hasSuffix(".app") || $0.hasSuffix(".appex") })
+		for bundle in bundles {
+			let url = bundle.appendingPathComponent("Info.plist")
+			guard let info = NSDictionary(contentsOf: url) as? [String: Any],
+				  let rewritten = ResignEntitlements.rewritingInfoPlist(info, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: teamID)
+			else { continue }
+			(rewritten as NSDictionary).write(to: url, atomically: true)
+		}
+	}
+
 	// shit ass code
 	private func _mergeEntitlements(for app: URL, with options: Options) async throws {
 		guard let appBinPath = Bundle(url: app)?.executableURL else {

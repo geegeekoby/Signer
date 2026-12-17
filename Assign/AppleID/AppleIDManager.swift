@@ -45,6 +45,9 @@ final class AppleIDManager: ObservableObject {
 
 	@Published private(set) var signedInAppleID: String?
 	@Published private(set) var teamName: String?
+	@Published private(set) var teamID: String?
+	/// False for a paid team. Nil until a session is stored; signing then treats the team as free.
+	@Published private(set) var teamIsFree: Bool?
 	@Published var status: String?
 	/// Free-account App ID allowance for the last 7 days. Nil when unknown or the team isn't free.
 	@Published private(set) var appIDQuota: AppIDQuota?
@@ -58,6 +61,8 @@ final class AppleIDManager: ObservableObject {
 		if let s = AppleIDKeychain.getCodable(StoredSession.self, "session") {
 			signedInAppleID = s.gsa.appleID
 			teamName = s.teamName
+			teamID = s.teamID
+			teamIsFree = s.teamIsFree
 		}
 	}
 
@@ -136,6 +141,8 @@ final class AppleIDManager: ObservableObject {
 		AppleIDKeychain.setCodable(stored, for: "session")
 		signedInAppleID = session.appleID
 		teamName = team.name
+		teamID = team.teamID
+		teamIsFree = team.isFree
 	}
 
 	func signOut() {
@@ -143,6 +150,8 @@ final class AppleIDManager: ObservableObject {
 		for account in ["credentials", "session"] { AppleIDKeychain.remove(account) }
 		signedInAppleID = nil
 		teamName = nil
+		teamID = nil
+		teamIsFree = nil
 		appIDQuota = nil
 		Task { await AnisetteProvider.shared.reset() }
 	}
@@ -286,16 +295,19 @@ final class AppleIDManager: ObservableObject {
 		}
 	}
 
-	/// Bundle ID used for an app under this team. Free teams can't claim IDs other people registered,
-	/// so (like other Apple ID sideloaders) we append the team ID.
-	func bundleIdentifier(for original: String, teamID: String) -> String {
-		original.hasSuffix("." + teamID) ? original : original + "." + teamID
+	/// Bundle ID used for an app under this team. A free team can't claim an ID another developer
+	/// registered, so the team ID is appended. A paid team keeps the original ID. PPQ Protection
+	/// is a separate option and only appends its random string for certificate signing.
+	func bundleIdentifier(for original: String, teamID: String, freeTeam: Bool) -> String {
+		ResignEntitlements.signedBundleIdentifier(original: original, teamID: teamID, freeTeam: freeTeam)
 	}
 
 	/// Prepares a certificate + provisioning profile for one app and registers it with Assign's certificate store.
 	/// - Parameter exactIdentifier: use the identifier as-is (used for Assign's own App ID in host mode).
 	/// - Parameter targetDevice: when set, that device is registered on the team instead of this one (sign-only flow).
-	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false, targetDevice: (name: String, udid: String)? = nil) async throws -> AppleIDSigningIdentity {
+	/// - Parameter companions: entitlements of the main binary and kept extensions, keyed by original bundle ID.
+	///   On a paid team, app groups and iCloud containers found there are registered before the profile is downloaded.
+	func prepareIdentity(originalBundleID: String, appName: String, exactIdentifier: Bool = false, targetDevice: (name: String, udid: String)? = nil, companions: [String: [String: Any]] = [:]) async throws -> AppleIDSigningIdentity {
 		defer { status = nil; scheduleAppIDQuotaRefresh() }
 		status = .localized("Contacting Apple…")
 		let (dev, stored) = try await developerClient()
@@ -314,8 +326,16 @@ final class AppleIDManager: ObservableObject {
 		let keyDER = try await ensureCertificateKey(dev: dev, teamID: teamID)
 
 		status = .localized("Creating App ID…")
-		let identifier = exactIdentifier ? originalBundleID : bundleIdentifier(for: originalBundleID, teamID: teamID)
+		let freeTeam = stored.teamIsFree ?? true
+		let identifier = exactIdentifier ? originalBundleID : bundleIdentifier(for: originalBundleID, teamID: teamID, freeTeam: freeTeam)
 		let appID = try await dev.ensureAppID(teamID: teamID, name: appName, identifier: identifier)
+
+		// Paid teams can register the groups and containers the profile is then allowed to grant.
+		// A free team cannot; the signer drops those entitlements after reading the profile.
+		if !exactIdentifier, stored.teamIsFree == false, !companions.isEmpty {
+			status = .localized("Registering shared containers…")
+			await registerSharedContainers(dev: dev, teamID: teamID, appIDID: appID.appIDID, companions: companions, originalBundleID: originalBundleID, signedBundleID: identifier)
+		}
 
 		status = .localized("Downloading provisioning profile…")
 		let profile = try await dev.downloadProfile(teamID: teamID, appIDID: appID.appIDID)
@@ -353,19 +373,21 @@ final class AppleIDManager: ObservableObject {
 		Task { @MainActor in
 			do {
 				guard let original = app.identifier else { throw AppleIDError.parse("bundle identifier") }
-				let identity = try await prepareIdentity(originalBundleID: original, appName: app.name ?? "App")
+				let kept = NormalSignPlan.shared.normalKept(bundleId: original)
+				let companions = BundleEntitlements.companions(app: app, kept: kept)
+				let identity = try await prepareIdentity(originalBundleID: original, appName: app.name ?? "App", companions: companions)
 				var options = OptionsManager.shared.options
 				options.appIdentifier = identity.bundleIdentifier
 				options.signingOption = .default
-				// The profile Apple issues is the only source of truth: embed it, and sign with exactly its
-				// entitlements (no merged or custom entitlements the free profile doesn't grant).
+				// Embed Apple's profile. Signing rewrites keychain groups, and any app groups or iCloud
+				// containers the profile actually lists, so they match this team and bundle ID.
 				options.removeProvisioning = false
 				options.mergeEntitlements = false
 				options.appEntitlementsFile = nil
 				options.post_installAppAfterSigned = true
 				let normal = applyExtensionChoice(bundleId: original, app: app, isFreeTeam: identity.isFreeTeam, options: &options)
 				if normal, let kept = NormalSignPlan.shared.normalKept(bundleId: original) {
-					try await prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept)
+					try await prepareExtensionProfiles(originalBundleID: original, signedBundleID: identity.bundleIdentifier, kept: kept, companions: companions)
 				}
 				if method == "cloud", let token = NotificationsManager.shared.token {
 					UserDefaults.standard.set(["base": NotificationsManager.shared.base, "token": token, "bundleId": original], forKey: "Assign.notify.pendingSign")
@@ -408,7 +430,7 @@ final class AppleIDManager: ObservableObject {
 
 	/// Normal: register an App ID and fetch a profile for each kept extension, so each one is signed
 	/// with a profile that matches it.
-	func prepareExtensionProfiles(originalBundleID: String, signedBundleID: String, kept: [AppExtensionItem]) async throws {
+	func prepareExtensionProfiles(originalBundleID: String, signedBundleID: String, kept: [AppExtensionItem], companions: [String: [String: Any]] = [:]) async throws {
 		guard !kept.isEmpty else { return }
 		defer { scheduleAppIDQuotaRefresh() }
 		let (dev, stored) = try await developerClient()
@@ -419,8 +441,55 @@ final class AppleIDManager: ObservableObject {
 			let newID = extID.replacingOccurrences(of: originalBundleID, with: signedBundleID)
 			status = .localized("Preparing extension %@…", arguments: item.name)
 			let appID = try await dev.ensureAppID(teamID: teamID, name: item.name, identifier: newID)
+			if stored.teamIsFree == false, !companions.isEmpty {
+				await registerSharedContainers(dev: dev, teamID: teamID, appIDID: appID.appIDID, companions: companions, originalBundleID: originalBundleID, signedBundleID: signedBundleID)
+			}
 			profiles[newID] = try await dev.downloadProfile(teamID: teamID, appIDID: appID.appIDID)
 			NormalSignPlan.shared.extensionProfiles[newID] = profiles[newID]
+		}
+	}
+
+	/// Best-effort. A free team, or a paid team Apple refuses, simply gets a profile without these
+	/// entitlements, and signing drops them so the install is not rejected.
+	private func registerSharedContainers(
+		dev: DeveloperServicesClient,
+		teamID: String,
+		appIDID: String,
+		companions: [String: [String: Any]],
+		originalBundleID: String,
+		signedBundleID: String
+	) async {
+		var groups: [String] = []
+		var containers: [String] = []
+		for (bundleID, entitlements) in companions {
+			let signedID = bundleID == originalBundleID ? signedBundleID : bundleID.replacingOccurrences(of: originalBundleID, with: signedBundleID)
+			let force = signedID != bundleID || ResignEntitlements.foreignTeam(entitlements, teamID: teamID)
+			groups.append(contentsOf: ResignEntitlements.registerableIdentifiers(ResignEntitlements.strings(entitlements["com.apple.security.application-groups"]), originalBundleID: bundleID, signedBundleID: signedID, teamID: teamID, forceUnique: force))
+			for key in ["com.apple.developer.icloud-container-identifiers", "com.apple.developer.ubiquity-container-identifiers"] {
+				containers.append(contentsOf: ResignEntitlements.registerableIdentifiers(ResignEntitlements.strings(entitlements[key]), originalBundleID: bundleID, signedBundleID: signedID, teamID: teamID, forceUnique: force))
+			}
+		}
+		if !groups.isEmpty {
+			do {
+				let portalIDs = try await dev.ensureApplicationGroups(teamID: teamID, identifiers: groups)
+				if !portalIDs.isEmpty {
+					try await dev.enableAppGroups(teamID: teamID, appIDID: appIDID)
+					try await dev.assignApplicationGroups(teamID: teamID, appIDID: appIDID, portalIDs: portalIDs)
+				}
+			} catch {
+				Logger.signing.error("App groups were not added to the profile: \(error.localizedDescription, privacy: .public)")
+			}
+		}
+		if !containers.isEmpty {
+			do {
+				let portalIDs = try await dev.ensureCloudContainers(teamID: teamID, identifiers: containers)
+				if !portalIDs.isEmpty {
+					try await dev.enableICloud(teamID: teamID, appIDID: appIDID)
+					try await dev.assignCloudContainers(teamID: teamID, appIDID: appIDID, portalIDs: portalIDs)
+				}
+			} catch {
+				Logger.signing.error("iCloud containers were not added to the profile: \(error.localizedDescription, privacy: .public)")
+			}
 		}
 	}
 }
