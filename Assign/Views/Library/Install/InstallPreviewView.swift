@@ -142,6 +142,7 @@ struct InstallPreviewView: View {
 					// if the view subscribes again, and while the status is still Ready that opened the prompt again.
 					if !_installRun.linkOpened {
 					_installRun.linkOpened = true
+					if _certificateServerInstall {
 						// Certificate install: open the install link directly. Semi local uses the HTTPS manifest generator.
 						let link = _certificateServerMethod == 1 ? installer.iTunesLinkExternal : installer.iTunesLink
 						if let url = URL(string: link) { UIApplication.shared.open(url) }
