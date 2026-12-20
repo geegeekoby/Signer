@@ -24,10 +24,13 @@ class ServerInstaller: Identifiable, ObservableObject {
 	var app: AppInfoPresentable
 	@ObservedObject var viewModel: InstallerStatusViewModel
 	private var _server: Application?
+	/// Forces the server type (0 fully local, 1 semi local) for this install instead of the saved setting.
+	private let _serverMethodOverride: Int?
 
-	init(app: AppInfoPresentable, viewModel: InstallerStatusViewModel) throws {
+	init(app: AppInfoPresentable, viewModel: InstallerStatusViewModel, serverMethodOverride: Int? = nil) throws {
 		self.app = app
 		self.viewModel = viewModel
+		self._serverMethodOverride = serverMethodOverride
 		try _setup()
 		try _configureRoutes()
 		try _server?.server.start()
@@ -102,7 +105,8 @@ class ServerInstaller: Identifiable, ObservableObject {
 	}
 		
 	func getServerMethod() -> Int {
-		UserDefaults.standard.integer(forKey: "Assign.serverMethod")
+		if let override = _serverMethodOverride { return override }
+		return UserDefaults.standard.integer(forKey: "Assign.serverMethod")
 	}
 	
 	func getIPFix() -> Bool {

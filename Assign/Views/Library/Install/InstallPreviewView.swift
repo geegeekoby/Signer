@@ -14,7 +14,6 @@ import OSLog
 struct InstallPreviewView: View {
 	@Environment(\.dismiss) var dismiss
 
-	@AppStorage("Assign.useShareSheetForArchiving") private var _useShareSheet: Bool = false
 	@AppStorage("Assign.installationMethod") private var _installationMethod: Int = 1
 	@AppStorage("Assign.serverMethod") private var _serverMethod: Int = 0
 	@State private var _isWebviewPresenting = false
@@ -61,13 +60,27 @@ struct InstallPreviewView: View {
 	
 	@State var isSharing: Bool
 	
+	/// Apps signed with an imported (developer or enterprise) certificate install through iOS's own
+	/// installer and Assign's local server, with no loopback VPN or pairing.
+	private let _certificateServerInstall: Bool
+	/// Server type used for a certificate install (0 fully local, 1 semi local).
+	private let _certificateServerMethod: Int
+
 	init(app: AppInfoPresentable, isSharing: Bool = false) {
 		self.app = app
 		self.isSharing = isSharing
-		let viewModel = InstallerStatusViewModel(isIdevice: UserDefaults.standard.integer(forKey: "Assign.installationMethod") == 1)
+		let certificate = !isSharing && CertificateInstallRoute.usesServerInstall(for: app)
+		let serverMethod = CertificateInstallRoute.serverMethod()
+		_certificateServerInstall = certificate
+		_certificateServerMethod = serverMethod
+		let idevice = !certificate && UserDefaults.standard.integer(forKey: "Assign.installationMethod") == 1
+		let viewModel = InstallerStatusViewModel(isIdevice: idevice)
 		self._viewModel = StateObject(wrappedValue: viewModel)
-		self._installer = StateObject(wrappedValue: try! ServerInstaller(app: app, viewModel: viewModel))
+		self._installer = StateObject(wrappedValue: try! ServerInstaller(app: app, viewModel: viewModel, serverMethodOverride: certificate ? serverMethod : nil))
 	}
+
+	/// True when this install goes through the local server (itms-services) rather than idevice.
+	private var _serverRoute: Bool { _certificateServerInstall || _installationMethod == 0 }
 	
 	// MARK: Body
 	var body: some View {
@@ -112,16 +125,20 @@ struct InstallPreviewView: View {
 			SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
 		}
 		.onReceive(viewModel.$status) { newStatus in
-			if _installationMethod == 0 {
+			if _serverRoute {
 				if case .ready = newStatus {
-					if _serverMethod == 0 {
+					if _certificateServerInstall {
+						// Certificate install: open the install link directly. Semi local uses the HTTPS manifest generator.
+						let link = _certificateServerMethod == 1 ? installer.iTunesLinkExternal : installer.iTunesLink
+						if let url = URL(string: link) { UIApplication.shared.open(url) }
+					} else if _serverMethod == 0 {
 						UIApplication.shared.open(URL(string: installer.iTunesLink)!)
 					} else if _serverMethod == 1 {
 						_isWebviewPresenting = true
 					}
 				}
 				
-				if case .sendingPayload = newStatus, _serverMethod == 1 {
+				if case .sendingPayload = newStatus, !_certificateServerInstall, _serverMethod == 1 {
 					_isWebviewPresenting = false
 				}
 				
@@ -238,7 +255,7 @@ struct InstallPreviewView: View {
 	}
 	
 	private func _install() {
-		guard isSharing || app.identifier != Bundle.main.bundleIdentifier! || _installationMethod == 1 else {
+		guard isSharing || app.identifier != Bundle.main.bundleIdentifier! || !_serverRoute else {
 			UIAlertController.showAlertWithOk(
 				title: .localized("Install"),
 				message: .localized("You cannot update ‘%@‘ with itself, please use an alternative tool to update it.", arguments: Bundle.main.name)
@@ -254,7 +271,7 @@ struct InstallPreviewView: View {
 				let packageUrl = try await handler.archive()
 				
 				if await !isSharing {
-					if await _installationMethod == 0 {
+					if await _serverRoute {
 						await MainActor.run {
 							installer.packageUrl = packageUrl
 							viewModel.status = .ready
@@ -263,7 +280,9 @@ struct InstallPreviewView: View {
 								if case .ready = viewModel.status {
 									UIAlertController.showAlertWithOk(
 										title: .localized("Install"),
-										message: .localized("iOS didn't start the install. Server installs don't work on iOS 27 for apps signed with a free Apple ID. Switch to idevice in Settings › Installation, then try again.")
+										message: _certificateServerInstall
+											? .localized("iOS didn't start the install. Make sure you tapped Install when iOS asked, and that Assign is allowed to use the local network. You can also use Install on this iPhone from the app's menu, which uses the loopback VPN.")
+											: .localized("iOS didn't start the install. Server installs don't work on iOS 27 for apps signed with a free Apple ID. Switch to idevice in Settings › Installation, then try again.")
 									)
 								}
 							}
@@ -284,17 +303,14 @@ struct InstallPreviewView: View {
 						try await handler.install(at: packageUrl, suspend: app.identifier == Bundle.main.bundleIdentifier!)
 					}
 				} else {
-					let package = try await handler.moveToArchive(packageUrl, shouldOpen: !_useShareSheet)
-					
-					if await !_useShareSheet {
-						await MainActor.run {
-							dismiss()
-						}
-					} else {
+					// Export IPA: keep a copy in Archives and always offer the share sheet, so the .ipa can be
+					// saved to Files, AirDropped or sent somewhere else.
+					let package = try await handler.moveToArchive(packageUrl, shouldOpen: false)
+					await MainActor.run {
+						dismiss()
 						if let package {
-							await MainActor.run {
-								dismiss()
-								UIActivityViewController.show(activityItems: [package])
+							DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+								AssignShareSheet.present([package])
 							}
 						}
 					}

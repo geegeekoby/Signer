@@ -48,6 +48,11 @@ struct AssignIssue: Equatable {
 			title = .localized("Assign needs this iPhone's certificate")
 			cause = .localized("iOS only loads an app inside Assign when that app is signed with the exact certificate Assign itself is signed with. Tap Re-sign Assign. The loopback VPN has to be on and Assign has to be paired. Assign closes when the install finishes; open it again, then run the app.")
 			fix = .resignAssign
+		} else if e.contains("0xe8008018") || e.contains("identity used to sign the executable is no longer valid") {
+			// Not a profile mismatch: installd refused the signing certificate itself.
+			title = .localized("Signing certificate no longer valid")
+			cause = .localized("iOS refused the certificate this app was signed with (0xe8008018). The certificate has been revoked or expired, or iOS blocked it. This isn't a provisioning profile mismatch, so re-signing with the same certificate won't help. For an app signed with a developer or enterprise certificate, keep Assign Shield (DNS) on: Install then uses iOS's own installer without the VPN, and Shield stops the revoke check. If it still fails, sign with a different certificate.")
+			fix = .none
 		} else if e.contains("0xe8008015") || e.contains("applicationverificationfailed") || e.contains("valid provisioning profile") || e.contains("embedded.mobileprovision") {
 			// Checked first: these messages mention the profile and Apple ID, but the fix is a fresh signature.
 			title = .localized("Signing profile didn't match")
