@@ -243,15 +243,8 @@ struct SigningView: View {
 			.animation(.smooth, value: _isSigning)
 		}
 		.onAppear {
-			// ppq protection
-			if
-				_optionsManager.options.ppqProtection,
-				let identifier = app.identifier,
-				let cert = _selectedCert(),
-				cert.ppQCheck
-			{
-				_temporaryOptions.appIdentifier = "\(identifier).\(_optionsManager.options.ppqString)"
-			}
+			// ppq protection: on automatically when signing with a developer/enterprise certificate
+			_applyDeveloperPpqProtection()
 			
 			if
 				let currentBundleId = app.identifier,
@@ -555,6 +548,23 @@ extension SigningView {
 		}
 	}
 
+	/// 2.13.25: a developer/enterprise certificate sign starts with PPQ Protection on, even if it was turned off
+	/// in Settings. Apple ID signing is left alone. The suffix is still only appended when the certificate's
+	/// profile has PPQ checking, and a bundle ID chosen by the saved identifier rules still wins.
+	private func _applyDeveloperPpqProtection() {
+		guard _method == .certificate, let cert = _selectedCert() else { return }
+		_temporaryOptions.ppqProtection = true
+		guard
+			cert.ppQCheck,
+			let identifier = app.identifier,
+			_temporaryOptions.identifiers[identifier] == nil
+		else { return }
+		let suffixed = "\(identifier).\(_optionsManager.options.ppqString)"
+		if _temporaryOptions.appIdentifier == nil || _temporaryOptions.appIdentifier == identifier {
+			_temporaryOptions.appIdentifier = suffixed
+		}
+	}
+	
 	private func _start(share: Bool = false) {
 		guard
 			_selectedCert() != nil || _temporaryOptions.signingOption != .default
@@ -567,6 +577,8 @@ extension SigningView {
 			return
 		}
 
+		_applyDeveloperPpqProtection()
+		
 		let generator = UIImpactFeedbackGenerator(style: .light)
 		generator.impactOccurred()
 		_isSigning = true

@@ -107,3 +107,27 @@ revoke hosts in `SupplementalMatchDomains`, so OCSP, CRL, `valid.apple.com` and 
 and stay blocked, while `ppq.apple.com` uses the normal DNS and the developer can be verified. Afterwards the user switches
 DNS back to Assign Shield (block revokes), which blocks PPQ again. Its identifiers are `com.geegeekoby.assign.shield.verify`
 (payload `.dns`), so it installs alongside the other Shield profiles instead of replacing them.
+
+## One profile and the per-phone verification switch (2.13.25)
+
+The recommended setup is **one** Shield profile. Assign 2.13.25 adds **Install Shield for this iPhone** (and a
+hold-updates variant) in Settings, Assign Shield. It is the normal Shield profile, with the same name and identifiers,
+so installing it replaces the shared Assign Shield (block revokes) instead of adding a second profile. The only
+difference is the DNS address: `<site>/dns-query/p/<id>` (or `/dns-query/updates/p/<id>`), where `<id>` is a random
+32-hex value Assign creates on that phone and keeps in its settings. The server uses that id to tell phones apart.
+The profile is served by Assign on 127.0.0.1, so the id isn't put in a public download URL.
+
+**Allow verification for 10 minutes** sends `POST /api/shield-phone` with the phone's id. The server writes
+`shield-phones/<id>.json` (`{"until": ...}`) to the Vercel Blob store Assign Web already uses. While that time hasn't
+passed, DoH requests that carry this id get normal answers for the PPQ hosts. Every other phone, and the shared
+`/dns-query`, keeps PPQ blocked. OCSP, CRL, `valid.apple.com` and `certs.apple.com` stay blocked for the allowed phone too.
+**Block again now** ends it early, and it ends by itself after 10 minutes. If storage can't be read, PPQ stays blocked.
+
+PPQ answers on a phone URL use a 15 second TTL when blocked and at most 30 seconds when allowed, and are never CDN
+cached, so turning the switch on or off takes effect within seconds rather than the usual 10 minute block TTL.
+
+The id is a secret kept only in that phone's profile. Someone who copied the profile could allow PPQ for that one
+phone during the window they set; they can't affect any other phone.
+
+The two-profile method from 2.13.24 (Assign Shield (first launch) and Assign Shield (block revokes), the same idea as
+Novoker's pre-install and post-install profiles) is still there under Other profiles for people who already use it.
