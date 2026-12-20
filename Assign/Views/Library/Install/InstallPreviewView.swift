@@ -10,6 +10,14 @@ import NimbleViews
 import IDeviceSwift
 import OSLog
 
+/// Remembers, for one install sheet, whether the install was started, whether the iOS install link was opened,
+/// and whether iOS asked the local server for the manifest or the app.
+final class InstallRunState {
+	var started = false
+	var linkOpened = false
+	var iosRequested = false
+}
+
 // MARK: - View
 struct InstallPreviewView: View {
 	@Environment(\.dismiss) var dismiss
@@ -23,6 +31,9 @@ struct InstallPreviewView: View {
 	@State private var _awaitingNotifyChoice = false
 	@State private var _notifyConfirmed = false
 	@State private var _notifyMethod = "off"
+	// 2.13.28: onAppear can run again for the same sheet (for example when Assign comes back after the iOS
+	// install prompt is answered quickly). These are kept in a reference so a repeated appearance sees them.
+	@State private var _installRun = InstallRunState()
 
 	@ViewBuilder private func _notifyChoice() -> some View {
 		VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
@@ -127,6 +138,10 @@ struct InstallPreviewView: View {
 		.onReceive(viewModel.$status) { newStatus in
 			if _serverRoute {
 				if case .ready = newStatus {
+					// 2.13.28: open the install link once per install. onReceive also gets the current status again
+					// if the view subscribes again, and while the status is still Ready that opened the prompt again.
+					if !_installRun.linkOpened {
+					_installRun.linkOpened = true
 					if _certificateServerInstall {
 						// Certificate install: open the install link directly. Semi local uses the HTTPS manifest generator.
 						let link = _certificateServerMethod == 1 ? installer.iTunesLinkExternal : installer.iTunesLink
@@ -136,8 +151,16 @@ struct InstallPreviewView: View {
 					} else if _serverMethod == 1 {
 						_isWebviewPresenting = true
 					}
+					}
 				}
 				
+				switch newStatus {
+				case .sendingManifest, .sendingPayload, .installing, .completed:
+					_installRun.iosRequested = true
+				default:
+					break
+				}
+
 				if case .sendingPayload = newStatus, !_certificateServerInstall, _serverMethod == 1 {
 					_isWebviewPresenting = false
 				}
@@ -164,6 +187,10 @@ struct InstallPreviewView: View {
 			}
 		}
 		.onAppear {
+			// 2.13.28: start the install only once. A second start packaged again, set Ready again, and opened
+			// the iOS install prompt a second time.
+			guard !_installRun.started else { return }
+			_installRun.started = true
 			guard !isSharing else { _install(); return }
 			// How the app notifies was picked on the Sign screen (Local / Cloud / Normal cards) when it was
 			// signed, so installing it doesn't ask again.
@@ -282,7 +309,8 @@ struct InstallPreviewView: View {
 							viewModel.status = .ready
 							// iOS 27 silently ignores itms-services installs of free Apple ID apps. Don't hang at Ready.
 							DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-								if case .ready = viewModel.status {
+								// 2.13.28: not if iOS already asked for the manifest or the app, even if the status is Ready again.
+								if case .ready = viewModel.status, !_installRun.iosRequested {
 									UIAlertController.showAlertWithOk(
 										title: .localized("Install"),
 										message: _certificateServerInstall
