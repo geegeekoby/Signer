@@ -131,3 +131,47 @@ phone during the window they set; they can't affect any other phone.
 
 The two-profile method from 2.13.24 (Assign Shield (first launch) and Assign Shield (block revokes), the same idea as
 Novoker's pre-install and post-install profiles) is still there under Other profiles for people who already use it.
+
+## Automatic, short verification window (2.13.26)
+
+The 10 minute manual window in 2.13.25 was longer than it needed to be. 2.13.26 makes the window automatic and short.
+
+**When iOS verifies.** Apple's documentation says development and ad hoc apps from teams created after 6 June 2021
+"check in with the PPQ service when the app is first launched", and that manually installed enterprise apps are verified
+when the user trusts the developer in Settings, General, VPN & Device Management, which happens after the first launch
+attempt (on iOS 18 that step can restart the iPhone). So verification normally happens after Assign reports "installed",
+when the app is first opened or the developer is trusted, not when the install finishes. Blocking again the moment
+Assign says "installed" would usually come before the check and cause "Unable to Verify App". KSign, ESign, Feather,
+Scarlet, Novoker and the public anti-revoke guides all handle this the same manual way: a profile that leaves
+`ppq.apple.com` reachable before installing and first launch, then switching to one that blocks it after the app has
+opened. None of them can see that verification finished.
+
+**What 2.13.26 does.**
+
+- When an app signed with a developer or enterprise certificate is installed on this iPhone (Sign & Install, Install
+  from the Library, or Install on this iPhone), and "Shield for this iPhone" has been downloaded, Assign sends
+  `POST /api/shield-phone` with `action: "install"` just before the install starts, after packaging. The server opens
+  this phone's window for at most **2 minutes**. Apple ID signing and installs never do this. If the phone never
+  downloaded the per-phone profile, nothing is sent. The request waits at most 6 seconds and any failure is ignored,
+  so a Shield problem never stops an install.
+- The manual **Allow verification (up to 3 minutes)** button is still there for the first trust of a new certificate,
+  which can take longer (opening the app, Settings, Verify App, possibly a restart). **Block again now** still ends it.
+- The DoH endpoint records the first time it answers a real PPQ lookup (`NOERROR` from upstream, any record type) for a
+  phone whose window is open, as `seen` in `shield-phones/<id>.json` (`{"until": ..., "seen": ...}`; 2.13.25 records
+  without `seen` still work). The window then ends **45 seconds** after that lookup, so iOS can finish, including A and
+  AAAA lookups and retries. Later lookups don't push the countdown back. The record is only written when that shortens
+  the window and the window is still open, so a lookup can't lengthen an allow or undo Block again now. If the phone
+  never asks, the window ends at its maximum. If the write fails, the window still ends at its maximum.
+- Allowed PPQ answers now carry a TTL of at most 10 seconds (was 30), so the phone asks again soon after the window
+  closes. Blocked PPQ answers keep 15 seconds.
+- A new install window doesn't cut short or restart a window that is already open for longer, but it does open a fresh
+  one if the current window is already counting down after a lookup.
+
+**Unchanged protections.** OCSP, CRL, `valid.apple.com` and `certs.apple.com` stay blocked for the allowed phone. Other
+phones and the shared `/dns-query` keep PPQ blocked. If storage can't be read, PPQ stays blocked. There is still one
+profile, and PPQ Protection is still on automatically for developer-certificate signing.
+
+**Limits.** The server sees the lookup, not whether iOS accepted the certificate, so the 45 seconds cover that gap. If
+the first launch or Verify App happens more than 2 minutes after the install started, the automatic window has closed;
+use the manual button and open the app again. The status reply adds `verified` (a lookup was seen in the open window),
+`installSeconds` and `version: 2`.

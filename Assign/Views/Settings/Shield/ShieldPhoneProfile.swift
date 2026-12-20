@@ -8,7 +8,11 @@
 //  own random id (/dns-query/p/<id>). The server uses that id to tell phones apart. "Allow verification"
 //  asks the server to let ppq.apple.com through for this id only, for 10 minutes, so iOS can verify a
 //  developer or enterprise certificate. Afterwards "Block again now" turns it off, and it also turns
-//  itself off when the 10 minutes are up.
+//  itself off when the time is up.
+//
+//  2.13.26: the windows are short. A developer-certificate install opens one automatically for at most
+//  2 minutes, the manual button allows at most 3 minutes, and the server closes either 45 seconds after
+//  it answers this iPhone's first ppq.apple.com lookup.
 //
 
 import Foundation
@@ -119,11 +123,11 @@ enum ShieldPhone {
 	}
 
 	/// action is "allow", "block" or "status".
-	static func request(base: String, action: String) async throws -> State {
+	static func request(base: String, action: String, timeout: TimeInterval = 20) async throws -> State {
 		guard let url = URL(string: root(base) + "/api/shield-phone") else { throw URLError(.badURL) }
 		var req = URLRequest(url: url)
 		req.httpMethod = "POST"
-		req.timeoutInterval = 20
+		req.timeoutInterval = timeout
 		req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 		req.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "action": action])
 		let (data, resp) = try await URLSession.shared.data(for: req)
@@ -134,6 +138,36 @@ enum ShieldPhone {
 			throw NSError(domain: "AssignShield", code: code, userInfo: [NSLocalizedDescriptionKey: msg])
 		}
 		return State(allowed: obj["allowed"] as? Bool ?? false, secondsLeft: obj["secondsLeft"] as? Int ?? 0)
+	}
+
+	// MARK: Automatic window during a developer-certificate install (2.13.26)
+
+	static let baseKey = "Assign.shieldBaseURL"
+
+	/// True once this phone has downloaded "Shield for this iPhone". Only then can the server tell this phone apart.
+	static var phoneProfileDownloaded: Bool { UserDefaults.standard.bool(forKey: installedKey) }
+
+	static var savedBase: String {
+		let s = UserDefaults.standard.string(forKey: baseKey) ?? ""
+		return s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ShieldView.defaultBase : s
+	}
+
+	/// Just before a developer-certificate install starts, ask the server to let ppq.apple.com through for this
+	/// iPhone only, for at most 2 minutes. The server closes it 45 seconds after it answers this iPhone's first
+	/// verification lookup. Does nothing if "Shield for this iPhone" was never downloaded, and never throws:
+	/// a Shield problem must not stop or fail an install. Waits at most a few seconds for the server.
+	static func allowForCertificateInstall() async {
+		guard phoneProfileDownloaded else { return }
+		await withTaskGroup(of: Void.self) { group in
+			group.addTask {
+				_ = try? await request(base: savedBase, action: "install", timeout: 6)
+			}
+			group.addTask {
+				try? await Task.sleep(nanoseconds: 6_000_000_000)
+			}
+			_ = await group.next()
+			group.cancelAll()
+		}
 	}
 
 	private static func escape(_ s: String) -> String {

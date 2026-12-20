@@ -1,7 +1,7 @@
 // Assign Shield DoH request handler (RFC 8484). Web APIs only, so it runs on the Edge runtime.
 import { DnsError, parseQuery, blockedResponse, forward, minTtl, rcodeOf, readQueryBytes, servfail, withId, TtlCache, DEFAULT_UPSTREAMS, type BlockMode, type Fetcher } from "./dns.js";
 import { rulesFor, matchRule, type ShieldSet } from "./shield.js";
-import { phoneIdFromUrl, isPpqName, allowedUntil, blobStore, capTtls, PPQ_BLOCK_TTL, PPQ_ALLOW_TTL_CAP, type AllowStore } from "./shieldphone.js";
+import { phoneIdFromUrl, isPpqName, allowedUntil, notePpqLookup, blobStore, capTtls, PPQ_BLOCK_TTL, PPQ_ALLOW_TTL_CAP, type AllowStore } from "./shieldphone.js";
 
 const env = (k: string) => (typeof process !== "undefined" && process.env ? process.env[k] : undefined) || "";
 const list = (s: string) => s.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
@@ -25,7 +25,7 @@ export async function handleDns(req: Request, opts: HandlerOpts = {}): Promise<R
   // Per-phone switch: only a request carrying this phone's id, and only for PPQ names, can be let through.
   const ppq = !!phone && !!rule && isPpqName(q.qname);
   let ppqAllowed = false;
-  if (ppq) ppqAllowed = (await allowedUntil(phone!, opts.store ?? blobStore, now())) > now();
+  if (ppq) { try { ppqAllowed = (await allowedUntil(phone!, opts.store ?? blobStore, now())) > now(); } catch { ppqAllowed = false; } } // unreadable: blocked
   const effectiveRule = ppqAllowed ? null : rule;
   const reply = (b: Uint8Array, ttl: number, cacheable: boolean) => new Response(b as unknown as BodyInit, { status: 200, headers: {
     "content-type": MSG, "cache-control": !ppq && cacheable && req.method === "GET" && q.id === 0 && ttl > 0 ? "public, max-age=" + ttl + ", s-maxage=" + ttl : "no-store",
@@ -35,14 +35,21 @@ export async function handleDns(req: Request, opts: HandlerOpts = {}): Promise<R
 
   const key = [set, q.qname, q.qtype, q.qclass, q.rd ? 1 : 0, q.cd ? 1 : 0, q.edns?.dnssecOk ? 1 : 0].join("|");
   const hit = cache.get(key, now());
-  if (hit) return reply(withId(hit.bytes, q.id), Math.min(hit.ttlLeft, 300), true);
+  if (hit) {
+    if (ppqAllowed) { await notePpqLookup(phone!, opts.store ?? blobStore, now()); return reply(withId(capTtls(hit.bytes, PPQ_ALLOW_TTL_CAP), q.id), 0, false); }
+    return reply(withId(hit.bytes, q.id), Math.min(hit.ttlLeft, 300), true);
+  }
   try {
     const fetcher: Fetcher = opts.fetcher ?? ((u, init) => fetch(u, init as unknown as RequestInit));
     const resp = await forward(raw, opts.upstreams ?? (list(env("SHIELD_UPSTREAMS")).length ? list(env("SHIELD_UPSTREAMS")) : DEFAULT_UPSTREAMS), fetcher);
     const ttl = rcodeOf(resp) === 2 ? 0 : Math.min(minTtl(resp) ?? 30, 3600);
     if (ttl > 0) cache.set(key, withId(resp, 0), ttl, now());
     // While this phone's switch is on, keep PPQ answers short-lived so blocking resumes soon after it ends.
-    if (ppqAllowed) return reply(withId(capTtls(resp, PPQ_ALLOW_TTL_CAP), q.id), 0, false);
+    if (ppqAllowed) {
+      // The phone's verification lookup was answered: start the short countdown that closes the window.
+      if (rcodeOf(resp) === 0) await notePpqLookup(phone!, opts.store ?? blobStore, now());
+      return reply(withId(capTtls(resp, PPQ_ALLOW_TTL_CAP), q.id), 0, false);
+    }
     return reply(withId(resp, q.id), Math.min(ttl, 300), true);
   } catch { return reply(servfail(q.id, q.rd), 0, false); }
 }

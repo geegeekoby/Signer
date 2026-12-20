@@ -271,6 +271,11 @@ struct InstallPreviewView: View {
 				let packageUrl = try await handler.archive()
 				
 				if await !isSharing {
+					// 2.13.26: developer-certificate install with "Shield for this iPhone": let verification through
+					// for this iPhone only, briefly, before iOS starts installing. Never blocks the install.
+					if await _certificateServerInstall || CertificateInstallRoute.usesServerInstall(for: app) {
+						await ShieldPhone.allowForCertificateInstall()
+					}
 					if await _serverRoute {
 						await MainActor.run {
 							installer.packageUrl = packageUrl

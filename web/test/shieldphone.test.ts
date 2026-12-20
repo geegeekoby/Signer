@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseQuery, minTtl, T_A, type Fetcher } from "../api/_lib/dns.js";
 import { handleDns } from "../api/_lib/doh.js";
-import { phoneIdFromUrl, isPpqName, capTtls, validPhoneId, ALLOW_MS, type AllowStore } from "../api/_lib/shieldphone.js";
+import { phoneIdFromUrl, isPpqName, capTtls, validPhoneId, effectiveEnd, parseWindow, INSTALL_ALLOW_MS, MANUAL_ALLOW_MS, LOOKUP_GRACE_MS, type AllowStore, type PhoneWindow } from "../api/_lib/shieldphone.js";
 
 function query(name: string, type: number, id = 0x1111): Uint8Array {
   const a: number[] = [id >> 8, id & 255, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -19,10 +19,12 @@ const upstream: Fetcher = async (_u, init) => {
   out.push(0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 1, 0x2c, 0, 4, 1, 2, 3, 4);
   return new Response(Uint8Array.from(out), { status: 200 });
 };
-function memStore(): AllowStore & { m: Map<string, number> } {
-  const m = new Map<string, number>();
-  return { m, async get(id) { return m.get(id) ?? 0; }, async set(id, u) { m.set(id, u); } };
+function memStore(): AllowStore & { m: Map<string, PhoneWindow>; writes: number } {
+  const m = new Map<string, PhoneWindow>();
+  const s = { m, writes: 0, async get(id: string) { return m.get(id) ?? { until: 0, seen: 0 }; }, async set(id: string, w: PhoneWindow) { s.writes++; m.set(id, { ...w }); } };
+  return s;
 }
+const open = (until: number, seen = 0): PhoneWindow => ({ until, seen });
 const A = "a".repeat(32), B = "b".repeat(32);
 
 test("phone id is read from the path or the rewrite parameter, and must be 32 hex", () => {
@@ -43,7 +45,7 @@ test("per-phone switch lets PPQ through for that phone only, and only while allo
   const state = async (path: string, name = "ppq.apple.com") => (await handleDns(post(query(name, T_A), path), o)).headers.get("x-shield");
 
   assert.equal(await state("/dns-query/p/" + A), "blocked");
-  store.m.set(A, t + ALLOW_MS);
+  store.m.set(A, open(t + INSTALL_ALLOW_MS));
   // memo of the earlier lookup lasts 5 s
   t += 6000;
   assert.equal(await state("/dns-query/p/" + A), "forwarded");
@@ -55,7 +57,7 @@ test("per-phone switch lets PPQ through for that phone only, and only while allo
   assert.equal(await state("/dns-query/p/" + A, "ocsp.apple.com"), "blocked");
   assert.equal(await state("/dns-query/updates/p/" + A, "valid.apple.com"), "blocked");
   // the allow ends by itself
-  t += ALLOW_MS + 6000;
+  t += INSTALL_ALLOW_MS + 6000;
   assert.equal(await state("/dns-query/p/" + A), "blocked");
 });
 
@@ -67,13 +69,13 @@ test("PPQ answers on a phone URL are short-lived and never CDN cached", async ()
   assert.equal(blocked.headers.get("cache-control"), "no-store");
   const body = new Uint8Array(await blocked.arrayBuffer());
   assert.equal(minTtl(body), 15);
-  store.m.set(A, Date.now() + ALLOW_MS);
+  store.m.set(A, open(Date.now() + MANUAL_ALLOW_MS));
   const { forgetMemo } = await import("../api/_lib/shieldphone.js");
   forgetMemo(A);
   const ok = await handleDns(post(query("ppq.apple.com", T_A), "/dns-query/p/" + A), { store, fetcher: upstream });
   assert.equal(ok.headers.get("x-shield"), "forwarded");
   assert.equal(ok.headers.get("cache-control"), "no-store");
-  assert.equal(minTtl(new Uint8Array(await ok.arrayBuffer())), 30);
+  assert.equal(minTtl(new Uint8Array(await ok.arrayBuffer())), 10);
 });
 
 test("capTtls lowers record TTLs", () => {
@@ -83,4 +85,71 @@ test("capTtls lowers record TTLs", () => {
   assert.equal(minTtl(resp), 300);
   assert.equal(minTtl(capTtls(resp, 30)), 30);
   assert.equal(parseQuery(q).qname, "ppq.apple.com");
+});
+
+test("2.13.26: the window closes 45 s after this phone's first answered PPQ lookup", async () => {
+  const store = memStore();
+  let t = 5_000_000;
+  const o = { fetcher: upstream, store, now: () => t };
+  const state = async (path: string, name = "ppq.apple.com") => (await handleDns(post(query(name, T_A), path), o)).headers.get("x-shield");
+  store.m.set(A, open(t + INSTALL_ALLOW_MS));
+  // blocked lookups before the window don't count; inside it, the first answered lookup starts the countdown
+  assert.equal(await state("/dns-query/p/" + A), "forwarded");
+  assert.equal(store.m.get(A)!.seen, t);
+  const writes = store.writes;
+  t += 10_000;
+  assert.equal(await state("/dns-query/p/" + A, "ppq-ext.apple.com"), "forwarded"); // repeat lookup still allowed
+  assert.equal(store.writes, writes); // and doesn't push the countdown back
+  assert.equal(store.m.get(A)!.seen, t - 10_000);
+  t += LOOKUP_GRACE_MS - 10_000 + 1;
+  assert.equal(await state("/dns-query/p/" + A), "blocked");
+  assert.ok(t < 5_000_000 + INSTALL_ALLOW_MS); // closed well before the 2 minute maximum
+});
+
+test("2.13.26: a lookup never lengthens a window, reopens a blocked phone, or touches other phones", async () => {
+  const store = memStore();
+  let t = 9_000_000;
+  const o = { fetcher: upstream, store, now: () => t };
+  // window with less than the grace left: unchanged
+  store.m.set(A, open(t + 20_000));
+  await handleDns(post(query("ppq.apple.com", T_A), "/dns-query/p/" + A), o);
+  assert.deepEqual(store.m.get(A), open(t + 20_000));
+  // blocked phone: a PPQ lookup is refused and writes nothing
+  store.m.set(B, open(0));
+  const r = await handleDns(post(query("ppq.apple.com", T_A), "/dns-query/p/" + B), o);
+  assert.equal(r.headers.get("x-shield"), "blocked");
+  assert.deepEqual(store.m.get(B), open(0));
+  // shared endpoint never writes
+  const before = store.writes;
+  await handleDns(post(query("ppq.apple.com", T_A), "/dns-query"), o);
+  assert.equal(store.writes, before);
+  // a non-PPQ lookup by the allowed phone doesn't start the countdown
+  store.m.set(A, open(t + INSTALL_ALLOW_MS));
+  await handleDns(post(query("example.com", T_A), "/dns-query/p/" + A), o);
+  assert.equal(store.m.get(A)!.seen, 0);
+});
+
+test("2.13.26: upstream failure isn't counted as verification; storage errors fail closed", async () => {
+  const store = memStore();
+  const t = 3_000_000;
+  store.m.set(A, open(t + INSTALL_ALLOW_MS));
+  const failing: Fetcher = async () => { throw new Error("down"); };
+  const r = await handleDns(post(query("ppq-st-ext.itunes.apple.com", T_A, 0x2222), "/dns-query/p/" + A), { fetcher: failing, store, now: () => t, upstreams: ["https://u1.test/dns-query"] });
+  assert.equal(r.headers.get("x-shield"), "forwarded");
+  assert.equal(store.m.get(A)!.seen, 0);
+  const broken: AllowStore = { async get() { throw new Error("storage"); }, async set() { throw new Error("storage"); } };
+  const b = await handleDns(post(query("ppq.apple.com", T_A), "/dns-query/p/" + "c".repeat(32)), { fetcher: upstream, store: broken, now: () => t });
+  assert.equal(b.headers.get("x-shield"), "blocked");
+});
+
+test("2.13.26: records and limits", () => {
+  assert.equal(INSTALL_ALLOW_MS, 120_000);
+  assert.equal(MANUAL_ALLOW_MS, 180_000);
+  assert.equal(LOOKUP_GRACE_MS, 45_000);
+  assert.deepEqual(parseWindow({ until: 50 }), { until: 50, seen: 0 }); // 2.13.25 record
+  assert.deepEqual(parseWindow({ until: "x" }), { until: 0, seen: 0 });
+  assert.deepEqual(parseWindow(null), { until: 0, seen: 0 });
+  assert.equal(effectiveEnd({ until: 100_000, seen: 10_000 }), 55_000);
+  assert.equal(effectiveEnd({ until: 30_000, seen: 10_000 }), 30_000);
+  assert.equal(effectiveEnd({ until: 0, seen: 10_000 }), 0);
 });
