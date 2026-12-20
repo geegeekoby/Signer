@@ -6,15 +6,24 @@
 // The id is how the server tells phones apart. Only that phone's profile knows its id.
 //
 // The switch lives in Vercel Blob (the store Assign Web already uses): shield-phones/<id>.json holds
-// {"until": <ms>}. While now < until, PPQ hosts are answered normally for requests that carry that id, and
-// nothing changes for any other phone or for the shared /dns-query. The record expires by itself, so an
-// allow that is left on ends after ALLOW_MS.
+// {"until": <ms>, "seen": <ms>}. While now < until (and, once a lookup was seen, now < seen + 45 s), PPQ hosts
+// are answered normally for requests that carry that id, and nothing changes for any other phone or for the
+// shared /dns-query. The record expires by itself.
 //
 // Everything here uses Web APIs and fetch only, so it runs on the Edge runtime.
 
-export const ALLOW_MS = 10 * 60 * 1000;
+// 2.13.26: the window is short and closes by itself soon after this phone's verification lookup.
+//   "install": opened automatically by Assign just before a developer-certificate install, at most 2 minutes.
+//   "allow":   the manual button, at most 3 minutes.
+// Once the server has answered this phone's first real PPQ lookup inside a window, the window ends
+// LOOKUP_GRACE_MS later, so iOS can finish verifying (repeat lookups, A and AAAA, retries). If the phone never
+// asks, the window ends at its maximum. Either way it ends far sooner than the old fixed 10 minutes.
+export const INSTALL_ALLOW_MS = 2 * 60 * 1000;
+export const MANUAL_ALLOW_MS = 3 * 60 * 1000;
+export const ALLOW_MS = MANUAL_ALLOW_MS; // kept for older callers
+export const LOOKUP_GRACE_MS = 45 * 1000;
 export const PPQ_BLOCK_TTL = 15; // seconds; short so turning the switch on or off takes effect quickly
-export const PPQ_ALLOW_TTL_CAP = 30;
+export const PPQ_ALLOW_TTL_CAP = 10; // short, so the phone asks again soon after the window closes
 
 export const PPQ_HOSTS = [
   "ppq.apple.com", "ppq-ext.apple.com", "use1-ppq-ext-prod.apple.com", "usw2-ppq-ext-prod.apple.com",
@@ -37,10 +46,29 @@ export function isPpqName(name: string): boolean {
   return PPQ_HOSTS.some(h => n === h || n.endsWith("." + h));
 }
 
+/** One phone's window. until: hard end in ms (0 = blocked). seen: when this window's first PPQ lookup was answered (0 = none yet). */
+export type PhoneWindow = { until: number; seen: number };
+export const BLOCKED: PhoneWindow = { until: 0, seen: 0 };
+
 export type AllowStore = {
-  get(id: string): Promise<number>; // "until" in ms, 0 when not allowed
-  set(id: string, until: number): Promise<void>;
+  get(id: string): Promise<PhoneWindow>;
+  set(id: string, w: PhoneWindow): Promise<void>;
 };
+
+/** When the window really ends: LOOKUP_GRACE_MS after the first answered lookup, but never after "until". */
+export function effectiveEnd(w: PhoneWindow): number {
+  if (!(w.until > 0)) return 0;
+  return w.seen > 0 ? Math.min(w.until, w.seen + LOOKUP_GRACE_MS) : w.until;
+}
+
+/** Parses a stored record. 2.13.25 records only had "until" and still work. Anything odd means blocked. */
+export function parseWindow(j: unknown): PhoneWindow {
+  if (!j || typeof j !== "object") return BLOCKED;
+  const o = j as { until?: unknown; seen?: unknown };
+  const until = typeof o.until === "number" && isFinite(o.until) ? o.until : 0;
+  const seen = typeof o.seen === "number" && isFinite(o.seen) ? o.seen : 0;
+  return { until, seen };
+}
 
 function blobAuth(): { token: string; storeId: string } | null {
   const token = env("BLOB_READ_WRITE_TOKEN");
@@ -52,7 +80,7 @@ function blobAuth(): { token: string; storeId: string } | null {
 export const blobStore: AllowStore = {
   async get(id) {
     const a = blobAuth();
-    if (!a) return 0;
+    if (!a) return BLOCKED;
     try {
       // Ask the Blob API where the record is (always current), then read it with a unique query so the CDN
       // can't hand back an older copy.
@@ -60,16 +88,15 @@ export const blobStore: AllowStore = {
         headers: { authorization: "Bearer " + a.token, "x-api-version": "13", "x-vercel-blob-store-id": a.storeId },
         cache: "no-store", signal: AbortSignal.timeout(4000),
       });
-      if (!meta.ok) return 0;
+      if (!meta.ok) return BLOCKED;
       const { url } = (await meta.json()) as { url?: string };
-      if (!url) return 0;
+      if (!url) return BLOCKED;
       const r = await fetch(url + (url.includes("?") ? "&" : "?") + "v=" + Math.random().toString(16).slice(2), { cache: "no-store", signal: AbortSignal.timeout(4000) });
-      if (!r.ok) return 0;
-      const j = (await r.json()) as { until?: number };
-      return typeof j.until === "number" ? j.until : 0;
-    } catch { return 0; } // fail closed: PPQ stays blocked
+      if (!r.ok) return BLOCKED;
+      return parseWindow(await r.json());
+    } catch { return BLOCKED; } // fail closed: PPQ stays blocked
   },
-  async set(id, until) {
+  async set(id, w) {
     const a = blobAuth();
     if (!a) throw new Error("storage is not configured");
     const r = await fetch("https://vercel.com/api/blob/?" + new URLSearchParams({ pathname: "shield-phones/" + id + ".json" }), {
@@ -79,7 +106,7 @@ export const blobStore: AllowStore = {
         "x-vercel-blob-access": "public", "x-add-random-suffix": "0", "x-allow-overwrite": "1",
         "x-cache-control-max-age": "60", "x-content-type": "application/json",
       },
-      body: JSON.stringify({ until }),
+      body: JSON.stringify({ until: w.until, seen: w.seen }),
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) throw new Error("storage write failed (" + r.status + ")");
@@ -87,14 +114,49 @@ export const blobStore: AllowStore = {
 };
 
 // Per warm instance: remember a phone's state for a few seconds so repeated PPQ lookups don't each hit storage.
-const memo = new Map<string, { until: number; at: number }>();
-export async function allowedUntil(id: string, store: AllowStore, now: number): Promise<number> {
+const memo = new Map<string, { w: PhoneWindow; at: number }>();
+/** The phone's stored window (memoised for 5 s per warm instance). */
+export async function readWindow(id: string, store: AllowStore, now: number): Promise<PhoneWindow> {
   const m = memo.get(id);
-  if (m && now - m.at < 5000) return m.until;
-  const until = await store.get(id);
+  if (m && now - m.at < 5000) return m.w;
+  const w = await store.get(id);
   if (memo.size > 500) memo.clear();
-  memo.set(id, { until, at: now });
-  return until;
+  memo.set(id, { w, at: now });
+  return w;
+}
+/** When this phone's PPQ allow ends (0 or in the past = blocked). */
+export async function allowedUntil(id: string, store: AllowStore, now: number): Promise<number> {
+  return effectiveEnd(await readWindow(id, store, now));
+}
+
+/**
+ * Called after the server answered a real PPQ lookup for a phone whose window is open. Records the first such
+ * lookup of this window, which starts the LOOKUP_GRACE_MS countdown. Reads storage fresh (not the memo) and
+ * writes only if it shortens the window and the window is still open, so it can never extend an allow or undo
+ * "Block again now". Failures are ignored: the window still ends at its maximum.
+ */
+export async function notePpqLookup(id: string, store: AllowStore, now: number): Promise<void> {
+  try {
+    const w = await store.get(id);
+    if (!(w.until > now)) return;
+    if (w.seen > 0 && w.seen <= now) return; // already noted for this window
+    if (now + LOOKUP_GRACE_MS >= w.until) return; // ends at its maximum anyway
+    const next = { until: w.until, seen: now };
+    await store.set(id, next);
+    memo.set(id, { w: next, at: now });
+  } catch { /* keep the maximum */ }
+}
+
+/** Opens a window for this phone. */
+export async function openWindow(id: string, store: AllowStore, ms: number, now: number): Promise<PhoneWindow> {
+  const w = { until: now + ms, seen: 0 };
+  await store.set(id, w);
+  memo.set(id, { w, at: now });
+  return w;
+}
+export async function closeWindow(id: string, store: AllowStore, now: number): Promise<void> {
+  await store.set(id, BLOCKED);
+  memo.set(id, { w: BLOCKED, at: now });
 }
 export function forgetMemo(id: string) { memo.delete(id); }
 

@@ -120,12 +120,12 @@ struct ShieldView: View {
 				if _phoneProfile {
 					Label {
 						Text(_verifyAllowed
-							? String.localized("Verification allowed for this iPhone: %lld min left", arguments: max(1, (_verifyLeft + 59) / 60))
+							? String.localized("Verification allowed for this iPhone: %lld s left", arguments: _verifyLeft)
 							: .localized("Verification blocked: ppq.apple.com is blocked for this iPhone"))
 					} icon: {
 						Image(systemName: _verifyAllowed ? "lock.open.fill" : "lock.fill").foregroundStyle(_verifyAllowed ? AssignTheme.warning : .green)
 					}
-					Button(.localized("Allow verification for 10 minutes"), systemImage: "checkmark.seal") { _verify("allow") }
+					Button(.localized("Allow verification (up to 3 minutes)"), systemImage: "checkmark.seal") { _verify("allow") }
 						.disabled(_verifyBusy)
 					Button(.localized("Block again now"), systemImage: "lock.shield") { _verify("block") }
 						.disabled(_verifyBusy || !_verifyAllowed)
@@ -136,7 +136,7 @@ struct ShieldView: View {
 			} header: {
 				Text(.localized("One profile: verify a developer certificate"))
 			} footer: {
-				Text(.localized("Recommended: use one Shield profile. Install Shield for this iPhone once. It replaces Assign Shield (block revokes) with a copy that belongs to this iPhone, and it stays selected. Before you open a new app signed with a developer or enterprise certificate, or tap Verify App, tap Allow verification for 10 minutes. Only this iPhone can reach ppq.apple.com, and only for those 10 minutes. When the app has opened, tap Block again now, or just wait: it blocks again by itself after 10 minutes. Turn on Airplane Mode for a few seconds if the change doesn't take effect straight away."))
+				Text(.localized("Recommended: use one Shield profile. Install Shield for this iPhone once. It replaces Assign Shield (block revokes) with a copy that belongs to this iPhone, and it stays selected. When you install an app signed with a developer or enterprise certificate, Assign allows verification for this iPhone automatically, just before the install starts, for at most 2 minutes. The first time you trust a new certificate can take longer, because you may need to open the app, go to Settings and tap Verify App. For that, tap Allow verification (up to 3 minutes) just before you do. Only this iPhone can reach ppq.apple.com during that time. Once this iPhone has asked Apple to verify, it is blocked again about 45 seconds later, and you can tap Block again now at any time. Turn on Airplane Mode for a few seconds if the change doesn't take effect straight away."))
 			}
 
 			Section {

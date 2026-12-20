@@ -431,6 +431,11 @@ struct DirectInstallSheet: View {
 				switch job.kind {
 				case .signed:
 					guard let app = job.app else { return }
+					// 2.13.26: an app signed with a developer/enterprise certificate may need verification on first
+					// launch. Open this iPhone's short Shield window first. Never blocks the install.
+					if CertificateInstallRoute.usesServerInstall(for: app) {
+						await ShieldPhone.allowForCertificateInstall()
+					}
 					try await manager.install(app, viewModel: viewModel)
 				case .appleID:
 					guard let app = job.app else { return }
