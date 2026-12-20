@@ -1,7 +1,7 @@
 // Assign Shield DoH request handler (RFC 8484). Web APIs only, so it runs on the Edge runtime.
 import { DnsError, parseQuery, blockedResponse, forward, minTtl, rcodeOf, readQueryBytes, servfail, withId, TtlCache, DEFAULT_UPSTREAMS, type BlockMode, type Fetcher } from "./dns.js";
 import { rulesFor, matchRule, type ShieldSet } from "./shield.js";
-import { phoneIdFromUrl, isPpqName, allowedUntil, notePpqLookup, blobStore, capTtls, PPQ_BLOCK_TTL, PPQ_ALLOW_TTL_CAP, type AllowStore } from "./shieldphone.js";
+import { PHONE_ID_NAME, phoneIdAnswer, phoneIdFromUrl, isPpqName, allowedUntil, notePpqLookup, blobStore, capTtls, PPQ_BLOCK_TTL, PPQ_ALLOW_TTL_CAP, type AllowStore } from "./shieldphone.js";
 
 const env = (k: string) => (typeof process !== "undefined" && process.env ? process.env[k] : undefined) || "";
 const list = (s: string) => s.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
@@ -21,6 +21,13 @@ export async function handleDns(req: Request, opts: HandlerOpts = {}): Promise<R
   catch (e) { return text("Assign Shield: " + (e instanceof Error ? e.message : "bad request"), (e as any)?.status || 400); }
   const extra = opts.extraBlock ?? list(env("SHIELD_EXTRA_BLOCK")), allow = new Set(opts.allow ?? list(env("SHIELD_ALLOW")));
   const mode: BlockMode = opts.mode ?? (env("SHIELD_BLOCK_MODE") === "nxdomain" ? "nxdomain" : "null");
+  // 2.13.27: an Assign copy can ask which per-phone Shield profile this iPhone is using. Only a request that
+  // arrived through a per-phone URL carries the id, and the answer is that id written as one IPv6 address.
+  // Through the shared endpoint, or for any other query type, the name does not exist. Nothing is forwarded.
+  if (q.qname === PHONE_ID_NAME || q.qname.endsWith("." + PHONE_ID_NAME)) {
+    const body = phoneIdAnswer(raw, q, phone);
+    return new Response(body as unknown as BodyInit, { status: 200, headers: { "content-type": MSG, "cache-control": "no-store", "x-shield": phone ? "phone-id" : "forwarded" } });
+  }
   const rule = matchRule(q.qname, rulesFor(set, extra), allow);
   // Per-phone switch: only a request carrying this phone's id, and only for PPQ names, can be let through.
   const ppq = !!phone && !!rule && isPpqName(q.qname);

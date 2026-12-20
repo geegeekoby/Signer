@@ -88,6 +88,9 @@ struct ShieldView: View {
 	@AppStorage("Assign.shieldBaseURL") private var _base: String = ShieldView.defaultBase
 	@State private var _status: ShieldStatus = .unknown
 	@AppStorage(ShieldPhone.installedKey) private var _phoneProfile = false
+	// 2.13.27: a lookup can find the per-phone profile even if another Assign copy downloaded it.
+	@State private var _phoneProfileFound = ShieldPhone.discoveredId != nil
+	private var _phoneProfileShown: Bool { _phoneProfile || _phoneProfileFound }
 	@State private var _verifyAllowed = false
 	@State private var _verifyLeft = 0
 	@State private var _verifyBusy = false
@@ -117,7 +120,7 @@ struct ShieldView: View {
 				Button(.localized("Install Shield for this iPhone and hold iOS updates"), systemImage: "arrow.down.circle.dotted") {
 					ShieldPhone.download(base: _base, holdUpdates: true)
 				}
-				if _phoneProfile {
+				if _phoneProfileShown {
 					Label {
 						Text(_verifyAllowed
 							? String.localized("Verification allowed for this iPhone: %lld s left", arguments: _verifyLeft)
@@ -182,7 +185,14 @@ struct ShieldView: View {
 				Text(.localized("Where the Shield profile comes from. Leave this alone unless you run your own Assign Web."))
 			}
 		}
-		.onAppear { _check(); if _phoneProfile { _verify("status") } }
+		.onAppear {
+			_check()
+			Task {
+				let found = await ShieldPhone.activePhoneId(timeout: 4)
+				_phoneProfileFound = ShieldPhone.discoveredId != nil
+				if found != nil || _phoneProfile { _verify("status") }
+			}
+		}
 	}
 	
 	// MARK: Actions
@@ -200,7 +210,9 @@ struct ShieldView: View {
 		let base = _base
 		Task {
 			do {
-				let st = try await ShieldPhone.request(base: base, action: action)
+				// Use the id of the profile this iPhone is actually using, which another Assign copy may have made.
+				let phoneId = await ShieldPhone.activePhoneId(timeout: 4)
+				let st = try await ShieldPhone.request(base: base, action: action, id: phoneId)
 				await MainActor.run { _verifyAllowed = st.allowed; _verifyLeft = st.secondsLeft; _verifyBusy = false }
 			} catch {
 				await MainActor.run { _verifyError = String.localized("Couldn't reach the Shield server.") + " " + error.localizedDescription; _verifyBusy = false }

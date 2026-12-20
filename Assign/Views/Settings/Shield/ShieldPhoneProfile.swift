@@ -18,6 +18,7 @@
 import Foundation
 import UIKit
 import Security
+import Darwin
 
 enum ShieldPhone {
 	static let idKey = "Assign.shieldPhoneID"
@@ -122,14 +123,14 @@ enum ShieldPhone {
 		var secondsLeft: Int
 	}
 
-	/// action is "allow", "block" or "status".
-	static func request(base: String, action: String, timeout: TimeInterval = 20) async throws -> State {
+	/// action is "allow", "block", "install" or "status". id defaults to the id this copy uses for its own profile.
+	static func request(base: String, action: String, timeout: TimeInterval = 20, id phoneId: String? = nil) async throws -> State {
 		guard let url = URL(string: root(base) + "/api/shield-phone") else { throw URLError(.badURL) }
 		var req = URLRequest(url: url)
 		req.httpMethod = "POST"
 		req.timeoutInterval = timeout
 		req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-		req.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "action": action])
+		req.httpBody = try JSONSerialization.data(withJSONObject: ["id": phoneId ?? id, "action": action])
 		let (data, resp) = try await URLSession.shared.data(for: req)
 		let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
 		let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -157,10 +158,13 @@ enum ShieldPhone {
 	/// verification lookup. Does nothing if "Shield for this iPhone" was never downloaded, and never throws:
 	/// a Shield problem must not stop or fail an install. Waits at most a few seconds for the server.
 	static func allowForCertificateInstall() async {
-		guard phoneProfileDownloaded else { return }
+		// 2.13.27: ask DNS which per-phone profile this iPhone is actually using. A developer-certificate Assign can be
+		// a separate app (PPQ Protection changes its bundle ID), so it may never have downloaded the profile itself,
+		// and its own id may not be the one in the installed profile.
+		guard let phoneId = await activePhoneId(timeout: 3) else { return }
 		await withTaskGroup(of: Void.self) { group in
 			group.addTask {
-				_ = try? await request(base: savedBase, action: "install", timeout: 6)
+				_ = try? await request(base: savedBase, action: "install", timeout: 6, id: phoneId)
 			}
 			group.addTask {
 				try? await Task.sleep(nanoseconds: 6_000_000_000)
@@ -170,9 +174,95 @@ enum ShieldPhone {
 		}
 	}
 
+	// MARK: Which per-phone profile this iPhone uses (2.13.27)
+
+	static let discoveredKey = "Assign.shieldPhoneDiscoveredID"
+	/// Looked up through the iPhone's DNS. Only the Shield server answers it, and only for a per-phone profile:
+	/// the answer's IPv6 address is that profile's id. Through the shared Shield profile the name doesn't exist.
+	static let discoveryName = "shield-phone-id.assign.invalid"
+
+	/// The id found by the last successful lookup, if any.
+	static var discoveredId: String? {
+		guard let s = UserDefaults.standard.string(forKey: discoveredKey), s.count == 32 else { return nil }
+		return s
+	}
+
+	/// The id of the per-phone profile this iPhone uses, or nil if it isn't using one.
+	/// A fresh lookup wins. If the lookup can't finish in time, use the last id found, else this copy's own id
+	/// if this copy downloaded the profile. If the lookup says no per-phone profile is in use, returns nil.
+	static func activePhoneId(timeout: TimeInterval) async -> String? {
+		switch await lookupInstalledId(timeout: timeout) {
+		case .found(let found):
+			UserDefaults.standard.set(found, forKey: discoveredKey)
+			return found
+		case .none:
+			UserDefaults.standard.removeObject(forKey: discoveredKey)
+			// No per-phone profile answered. If this copy downloaded one, still try its own id, as 2.13.26 did:
+			// opening a window for an id the iPhone isn't using changes nothing on the iPhone.
+			return phoneProfileDownloaded ? id : nil
+		case .unknown:
+			if let d = discoveredId { return d }
+			return phoneProfileDownloaded ? id : nil
+		}
+	}
+
+	enum Lookup { case found(String), none, unknown }
+
+	/// Runs the blocking lookup in the background and gives up after timeout, without waiting for a stuck lookup.
+	static func lookupInstalledId(timeout: TimeInterval) async -> Lookup {
+		await withCheckedContinuation { (cont: CheckedContinuation<Lookup, Never>) in
+			let once = LookupOnce(cont)
+			DispatchQueue.global(qos: .userInitiated).async { once.finish(blockingLookup()) }
+			DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) { once.finish(.unknown) }
+		}
+	}
+
+	/// Blocking AAAA lookup. An IPv6 answer that isn't :: is the id. No address, or NXDOMAIN, means no per-phone profile.
+	/// Any other failure (offline, timeout) is unknown.
+	static func blockingLookup() -> Lookup {
+		var hints = addrinfo()
+		hints.ai_family = AF_INET6
+		hints.ai_socktype = SOCK_STREAM
+		var res: UnsafeMutablePointer<addrinfo>?
+		let rc = getaddrinfo(discoveryName, nil, &hints, &res)
+		if rc != 0 {
+			// EAI_NONAME / EAI_NODATA: the name doesn't exist or has no AAAA, so no per-phone profile answered.
+			if rc == EAI_NONAME || rc == EAI_NODATA { return .none }
+			return .unknown
+		}
+		defer { freeaddrinfo(res) }
+		var p = res
+		while let cur = p {
+			if cur.pointee.ai_family == AF_INET6, let sa = cur.pointee.ai_addr {
+				let bytes: [UInt8] = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { sin6 in
+					withUnsafeBytes(of: sin6.pointee.sin6_addr) { Array($0) }
+				}
+				if bytes.count == 16, bytes.contains(where: { $0 != 0 }) {
+					return .found(bytes.map { String(format: "%02x", $0) }.joined())
+				}
+			}
+			p = cur.pointee.ai_next
+		}
+		return .none
+	}
+
 	private static func escape(_ s: String) -> String {
 		s.replacingOccurrences(of: "&", with: "&amp;")
 			.replacingOccurrences(of: "<", with: "&lt;")
 			.replacingOccurrences(of: ">", with: "&gt;")
+	}
+}
+
+/// Resumes a lookup continuation once, from whichever of the lookup or the timeout finishes first.
+private final class LookupOnce: @unchecked Sendable {
+	private let lock = NSLock()
+	private var cont: CheckedContinuation<ShieldPhone.Lookup, Never>?
+	init(_ cont: CheckedContinuation<ShieldPhone.Lookup, Never>) { self.cont = cont }
+	func finish(_ result: ShieldPhone.Lookup) {
+		lock.lock()
+		let c = cont
+		cont = nil
+		lock.unlock()
+		c?.resume(returning: result)
 	}
 }
