@@ -175,3 +175,30 @@ profile, and PPQ Protection is still on automatically for developer-certificate 
 the first launch or Verify App happens more than 2 minutes after the install started, the automatic window has closed;
 use the manual button and open the app again. The status reply adds `verified` (a lookup was seen in the open window),
 `installSeconds` and `version: 2`.
+
+## Finding the per-phone profile from any Assign copy (2.13.27)
+
+**Problem.** PPQ Protection is on automatically for developer-certificate signing and adds a suffix to the bundle ID, so
+a developer-certificate Assign is a separate app from the Apple ID Assign, with its own settings. The automatic window
+in 2.13.26 only ran if *that* copy had downloaded "Shield for this iPhone" (`Assign.shieldPhoneProfileInstalled`), and it
+always used that copy's own random id. If the profile had been downloaded from the other copy, the developer-certificate
+Assign sent nothing, and every install after the first verification relied on PPQ staying blocked. The first app could
+still work if it had been verified before, or if verification was allowed by hand from the copy that knew the profile.
+
+**Change.** The Shield DNS server now answers one special name, `shield-phone-id.assign.invalid`:
+
+- Through a per-phone URL (`/dns-query/p/<id>` or `/dns-query/updates/p/<id>`), an AAAA query gets that profile's id
+  written as one IPv6 address, TTL 0. An A query gets an empty NOERROR.
+- Through the shared `/dns-query`, the name is NXDOMAIN (SOA TTL 0).
+- Nothing is forwarded upstream, nothing is stored, and no window is opened by the lookup.
+
+Before a developer-certificate install, and when the Shield screen opens or its buttons are used, Assign looks this name
+up through the iPhone's DNS, which goes through whichever Shield profile is selected. If it gets an id, that is the
+profile the iPhone is using, and Assign opens the install window (or uses the manual buttons) for that id, whether or not
+this copy downloaded the profile. The lookup waits at most 3 seconds (4 on the Shield screen). If it can't finish, Assign
+uses the last id it found, or this copy's own id if this copy downloaded the profile. If no per-phone profile answers,
+Assign falls back to its own id only if this copy downloaded the profile, and otherwise sends nothing.
+
+The window lengths and the 45 second close after the first answered PPQ lookup are unchanged. OCSP, CRL,
+`valid.apple.com` and `certs.apple.com` stay blocked, other phones and the shared endpoint stay blocked, and there is
+still one profile. Not tested on a phone.

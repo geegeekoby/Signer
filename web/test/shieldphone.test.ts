@@ -153,3 +153,29 @@ test("2.13.26: records and limits", () => {
   assert.equal(effectiveEnd({ until: 30_000, seen: 10_000 }), 30_000);
   assert.equal(effectiveEnd({ until: 0, seen: 10_000 }), 0);
 });
+
+test("2.13.27: the phone-id name returns this profile's id as an AAAA, only through a per-phone URL", async () => {
+  const store = memStore();
+  const o = { fetcher: upstream, store };
+  const r = await handleDns(post(query("shield-phone-id.assign.invalid", 28), "/dns-query/p/" + A), o);
+  assert.equal(r.headers.get("x-shield"), "phone-id");
+  const b = new Uint8Array(await r.arrayBuffer());
+  const pq = parseQuery(query("shield-phone-id.assign.invalid", 28));
+  assert.equal((b[6] << 8) | b[7], 1); // one answer
+  const rd = b.slice(pq.questionEnd + 12, pq.questionEnd + 28);
+  assert.equal([...rd].map(x => x.toString(16).padStart(2, "0")).join(""), A);
+  assert.equal(b[3] & 15, 0);
+  // updates variant too
+  const u = new Uint8Array(await (await handleDns(post(query("SHIELD-PHONE-ID.assign.invalid", 28), "/dns-query/updates/p/" + B), o)).arrayBuffer());
+  assert.equal([...u.slice(pq.questionEnd + 12, pq.questionEnd + 28)].map(x => x.toString(16).padStart(2, "0")).join(""), B);
+  // A query through a per-phone URL: empty NOERROR
+  const a = new Uint8Array(await (await handleDns(post(query("shield-phone-id.assign.invalid", 1), "/dns-query/p/" + A), o)).arrayBuffer());
+  assert.equal((a[6] << 8) | a[7], 0); assert.equal(a[3] & 15, 0);
+  // shared endpoint: NXDOMAIN, no id
+  const s = new Uint8Array(await (await handleDns(post(query("shield-phone-id.assign.invalid", 28), "/dns-query"), o)).arrayBuffer());
+  assert.equal(s[3] & 15, 3); assert.equal((s[6] << 8) | s[7], 0);
+  // asking for the id never opens anything and PPQ stays blocked
+  assert.equal(store.writes, 0);
+  assert.equal((await handleDns(post(query("ppq.apple.com", T_A), "/dns-query/p/" + A), o)).headers.get("x-shield"), "blocked");
+  assert.equal((await handleDns(post(query("ocsp.apple.com", T_A), "/dns-query/p/" + A), o)).headers.get("x-shield"), "blocked");
+});

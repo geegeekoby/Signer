@@ -178,3 +178,35 @@ export function capTtls(b: Uint8Array, cap: number): Uint8Array {
     return out;
   } catch { return b; }
 }
+
+// 2.13.27: name an Assign copy looks up to learn the id of the per-phone Shield profile this iPhone uses.
+// PPQ Protection can install a developer-certificate Assign as a separate app, whose settings don't know the
+// profile another Assign copy downloaded, and whose own random id may differ from the one in that profile.
+export const PHONE_ID_NAME = "shield-phone-id.assign.invalid";
+
+/**
+ * Answer for PHONE_ID_NAME. With a phone id: AAAA = the id's 16 bytes, TTL 0 (never cached, the profile can change).
+ * A queries get an empty NOERROR. Without a phone id (shared endpoint): NXDOMAIN with a 0 s SOA, so nothing is cached.
+ */
+export function phoneIdAnswer(req: Uint8Array, q: { id: number; qtype: number; qclass: number; questionEnd: number; rd: boolean; edns: { udp: number; dnssecOk: boolean } | null }, phone: string | null): Uint8Array {
+  const out: number[] = [];
+  const p16 = (v: number) => out.push((v >> 8) & 255, v & 255);
+  const p32 = (v: number) => out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
+  const aaaa = !!phone && q.qclass === 1 && q.qtype === 28;
+  const nx = !phone;
+  p16(q.id);
+  p16(0x8000 | (q.rd ? 0x0100 : 0) | 0x0080 | (nx ? 3 : 0));
+  p16(1); p16(aaaa ? 1 : 0); p16(nx ? 1 : 0); p16(q.edns ? 1 : 0);
+  for (let i = 12; i < q.questionEnd; i++) out.push(req[i]);
+  if (aaaa) {
+    out.push(0xc0, 0x0c); p16(28); p16(1); p32(0); p16(16);
+    for (let i = 0; i < 32; i += 2) out.push(parseInt(phone!.slice(i, i + 2), 16));
+  } else if (nx) {
+    const name = (n: string) => { const a: number[] = []; for (const l of n.split(".")) { a.push(l.length); for (const c of l) a.push(c.charCodeAt(0)); } a.push(0); return a; };
+    out.push(...name(PHONE_ID_NAME)); p16(6); p16(1); p32(0);
+    const rdata = [...name(PHONE_ID_NAME), ...name("hostmaster.assign.invalid"), 0, 0, 0, 1, 0, 0, 0x0e, 0x10, 0, 0, 0x02, 0x58, 0, 0x01, 0x51, 0x80, 0, 0, 0, 0];
+    p16(rdata.length); out.push(...rdata);
+  }
+  if (q.edns) { out.push(0); p16(41); p16(Math.min(q.edns.udp, 1232)); p32(q.edns.dnssecOk ? 0x8000 : 0); p16(0); }
+  return Uint8Array.from(out);
+}
