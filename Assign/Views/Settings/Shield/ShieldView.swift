@@ -87,6 +87,11 @@ struct ShieldView: View {
 	
 	@AppStorage("Assign.shieldBaseURL") private var _base: String = ShieldView.defaultBase
 	@State private var _status: ShieldStatus = .unknown
+	@AppStorage(ShieldPhone.installedKey) private var _phoneProfile = false
+	@State private var _verifyAllowed = false
+	@State private var _verifyLeft = 0
+	@State private var _verifyBusy = false
+	@State private var _verifyError: String? = nil
 	
 	// MARK: Body
 	var body: some View {
@@ -106,6 +111,35 @@ struct ShieldView: View {
 			}
 			
 			Section {
+				Button(.localized("Install Shield for this iPhone"), systemImage: "shield.lefthalf.filled") {
+					ShieldPhone.download(base: _base, holdUpdates: false)
+				}
+				Button(.localized("Install Shield for this iPhone and hold iOS updates"), systemImage: "arrow.down.circle.dotted") {
+					ShieldPhone.download(base: _base, holdUpdates: true)
+				}
+				if _phoneProfile {
+					Label {
+						Text(_verifyAllowed
+							? String.localized("Verification allowed for this iPhone: %lld min left", arguments: max(1, (_verifyLeft + 59) / 60))
+							: .localized("Verification blocked: ppq.apple.com is blocked for this iPhone"))
+					} icon: {
+						Image(systemName: _verifyAllowed ? "lock.open.fill" : "lock.fill").foregroundStyle(_verifyAllowed ? AssignTheme.warning : .green)
+					}
+					Button(.localized("Allow verification for 10 minutes"), systemImage: "checkmark.seal") { _verify("allow") }
+						.disabled(_verifyBusy)
+					Button(.localized("Block again now"), systemImage: "lock.shield") { _verify("block") }
+						.disabled(_verifyBusy || !_verifyAllowed)
+				}
+				if let e = _verifyError {
+					Text(e).font(.footnote).foregroundStyle(.red)
+				}
+			} header: {
+				Text(.localized("One profile: verify a developer certificate"))
+			} footer: {
+				Text(.localized("Recommended: use one Shield profile. Install Shield for this iPhone once. It replaces Assign Shield (block revokes) with a copy that belongs to this iPhone, and it stays selected. Before you open a new app signed with a developer or enterprise certificate, or tap Verify App, tap Allow verification for 10 minutes. Only this iPhone can reach ppq.apple.com, and only for those 10 minutes. When the app has opened, tap Block again now, or just wait: it blocks again by itself after 10 minutes. Turn on Airplane Mode for a few seconds if the change doesn't take effect straight away."))
+			}
+
+			Section {
 				Button(.localized("Install Shield (block revokes)"), systemImage: "shield.lefthalf.filled") {
 					_open("/shield.mobileconfig")
 				}
@@ -116,7 +150,7 @@ struct ShieldView: View {
 					ShieldVerifyProfile.download(base: _base)
 				}
 			} header: {
-				Text(.localized("Install"))
+				Text(.localized("Other profiles"))
 			} footer: {
 				Text(.localized("Safari downloads a profile. Then open Settings, tap Profile Downloaded, then Install. Afterwards go to General, VPN & Device Management, DNS and choose which Shield profile is used. Keep all of them installed; switching between them is how you change mode."))
 			}
@@ -126,7 +160,7 @@ struct ShieldView: View {
 				Text(.localized("2. Open the app, or tap Verify App, and wait until it opens."))
 				Text(.localized("3. Go back to DNS and choose Assign Shield (block revokes) again."))
 			} header: {
-				Text(.localized("Developer certificate says Unable to Verify App"))
+				Text(.localized("Older way: two profiles"))
 			} footer: {
 				Text(.localized("iOS has to reach Apple's verification server (ppq.apple.com) once to verify a developer or enterprise certificate. The full Shield blocks that server, which is also what stops later revoke checks, so the app stays Not Verified. The first launch profile keeps the other revoke checks blocked and lets only that one verification through. Switching back afterwards keeps anti-revoke protection. Turn on Airplane Mode for a few seconds after each switch so the change takes effect."))
 			}
@@ -148,7 +182,7 @@ struct ShieldView: View {
 				Text(.localized("Where the Shield profile comes from. Leave this alone unless you run your own Assign Web."))
 			}
 		}
-		.onAppear { _check() }
+		.onAppear { _check(); if _phoneProfile { _verify("status") } }
 	}
 	
 	// MARK: Actions
@@ -159,6 +193,21 @@ struct ShieldView: View {
 		UIApplication.shared.open(url)
 	}
 	
+	private func _verify(_ action: String) {
+		guard !_verifyBusy else { return }
+		_verifyBusy = true
+		_verifyError = nil
+		let base = _base
+		Task {
+			do {
+				let st = try await ShieldPhone.request(base: base, action: action)
+				await MainActor.run { _verifyAllowed = st.allowed; _verifyLeft = st.secondsLeft; _verifyBusy = false }
+			} catch {
+				await MainActor.run { _verifyError = String.localized("Couldn't reach the Shield server.") + " " + error.localizedDescription; _verifyBusy = false }
+			}
+		}
+	}
+
 	private func _check() {
 		guard _status != .checking else { return }
 		_status = .checking

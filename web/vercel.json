@@ -47,6 +47,14 @@
       "destination": "/api/dns-query?set=updates"
     },
     {
+      "source": "/dns-query/p/:phone",
+      "destination": "/api/dns-query?p=:phone"
+    },
+    {
+      "source": "/dns-query/updates/p/:phone",
+      "destination": "/api/dns-query?set=updates&p=:phone"
+    },
+    {
       "source": "/shield.mobileconfig",
       "destination": "/api/shield?v=revoke"
     },
