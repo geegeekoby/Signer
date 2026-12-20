@@ -92,3 +92,18 @@ project for 30 days. A DoH lookup is one invocation each. A busy iPhone typicall
 uncached lookups a day, which is roughly 100,000 to 600,000 a month. Each one costs a couple of milliseconds of CPU and about 100 bytes, so CPU and bandwidth
 aren't a concern. The invocation count is. If the phone is a heavy user the endpoint could use most of the allowance and, if it ran out, pause Assign Web as well.
 If that looks likely, deploy this folder as its own Vercel project and set `SHIELD_BASE_URL` on signer-web to the new project's URL.
+
+## Developer / enterprise certificates: "Unable to Verify App" (2.13.24)
+
+Before an app signed with a developer or enterprise certificate runs for the first time, iOS has to verify the developer
+online, and that check goes to `ppq.apple.com`. The full Shield blocks `ppq.apple.com`, so with it on the check fails:
+"Unable to Verify App. An internet connection is required to verify trust of the developer", and the developer shows
+"Not Verified" in Settings.
+
+Other anti-revoke setups handle this with two profiles (a "pre-install" profile that leaves PPQ reachable and a
+"post-install" profile that blocks it). Assign 2.13.24 adds the same thing: **Assign Shield (first launch)**, served by
+Assign itself on 127.0.0.1 from Settings, Assign Shield. It points at the same `/dns-query`, but lists only the non-PPQ
+revoke hosts in `SupplementalMatchDomains`, so OCSP, CRL, `valid.apple.com` and `certs.apple.com` still go through Shield
+and stay blocked, while `ppq.apple.com` uses the normal DNS and the developer can be verified. Afterwards the user switches
+DNS back to Assign Shield (block revokes), which blocks PPQ again. Its identifiers are `com.geegeekoby.assign.shield.verify`
+(payload `.dns`), so it installs alongside the other Shield profiles instead of replacing them.

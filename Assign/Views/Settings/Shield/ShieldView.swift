@@ -112,14 +112,27 @@ struct ShieldView: View {
 				Button(.localized("Install Shield and hold iOS updates"), systemImage: "arrow.down.circle.dotted") {
 					_open("/shield-updates.mobileconfig")
 				}
+				Button(.localized("Install Shield for first launch (allows verification)"), systemImage: "checkmark.seal") {
+					ShieldVerifyProfile.download(base: _base)
+				}
 			} header: {
 				Text(.localized("Install"))
 			} footer: {
-				Text(.localized("Safari downloads a profile. Then open Settings, tap Profile Downloaded, then Install. Afterwards go to General, VPN & Device Management, DNS and make sure Assign Shield is selected. Pick one of the two profiles, not both."))
+				Text(.localized("Safari downloads a profile. Then open Settings, tap Profile Downloaded, then Install. Afterwards go to General, VPN & Device Management, DNS and choose which Shield profile is used. Keep all of them installed; switching between them is how you change mode."))
+			}
+
+			Section {
+				Text(.localized("1. Before you open a new app signed with a developer or enterprise certificate, or before you tap Verify App, go to Settings, General, VPN & Device Management, DNS and choose Assign Shield (first launch)."))
+				Text(.localized("2. Open the app, or tap Verify App, and wait until it opens."))
+				Text(.localized("3. Go back to DNS and choose Assign Shield (block revokes) again."))
+			} header: {
+				Text(.localized("Developer certificate says Unable to Verify App"))
+			} footer: {
+				Text(.localized("iOS has to reach Apple's verification server (ppq.apple.com) once to verify a developer or enterprise certificate. The full Shield blocks that server, which is also what stops later revoke checks, so the app stays Not Verified. The first launch profile keeps the other revoke checks blocked and lets only that one verification through. Switching back afterwards keeps anti-revoke protection. Turn on Airplane Mode for a few seconds after each switch so the change takes effect."))
 			}
 			
 			Section {
-				Text(.localized("Shield only blocks Apple's certificate-check servers. App Store, iCloud and Apple ID sign-in keep working. If a brand-new app won't open, switch Shield off for a moment, open the app once, then switch it back on."))
+				Text(.localized("Shield only blocks Apple's certificate-check servers. App Store, iCloud and Apple ID sign-in keep working. If a brand-new app won't open, use the first launch profile above instead of turning Shield off."))
 					.font(.footnote)
 					.foregroundStyle(.secondary)
 			}
