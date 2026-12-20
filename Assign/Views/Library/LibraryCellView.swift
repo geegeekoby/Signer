@@ -258,10 +258,14 @@ extension LibraryCellView {
 		Button(.localized("Run in Assign"), systemImage: "play.rectangle") {
 			AssignActionPresenter.shared.runApp = AnyApp(base: app)
 		}
-		if app.isSigned {
-			Button(.localized("Export"), systemImage: "square.and.arrow.up") {
-				selectedInstallAppPresenting = AnyApp(base: app, archive: true)
-			}
+		Button(.localized("Export IPA"), systemImage: "square.and.arrow.up") {
+			AssignHaptics.tap()
+			selectedInstallAppPresenting = AnyApp(base: app, archive: true)
+		}
+
+		Button(.localized("Decompile IPA"), systemImage: "doc.text.magnifyingglass") {
+			AssignHaptics.tap()
+			AssignDecompileAction.run(app)
 		}
 	}
 	
