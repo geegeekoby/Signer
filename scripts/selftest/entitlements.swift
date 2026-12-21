@@ -194,6 +194,53 @@ check("paid shims keep siri and push", ResignEntitlements.compatibilityShims(for
 let deniedSigned = resignedSiri.merging(["com.apple.developer.siri": false]) { $1 }
 check("explicit false counts as removed", ResignEntitlements.strippedEntitlements(original: withSiri, signed: deniedSigned).contains("com.apple.developer.siri"))
 
+// 2.13.31: old Beeper 2.4.2 (App Store team 5RAVPFYA2Q) signed with a developer certificate, bundle ID kept.
+let beeperTeam = "DEVTEAM001"
+let beeperID = "com.beeper.chat.ios"
+let beeperEntitlements: [String: Any] = [
+	"application-identifier": "5RAVPFYA2Q.\(beeperID)",
+	"com.apple.developer.team-identifier": "5RAVPFYA2Q",
+	"keychain-access-groups": ["5RAVPFYA2Q.\(beeperID).keychain.shared"],
+	"com.apple.security.application-groups": ["group.beeper.chat.ios"],
+	"aps-environment": "production"
+]
+let wildcardDevProfile: [String: Any] = [
+	"application-identifier": "\(beeperTeam).*",
+	"com.apple.developer.team-identifier": beeperTeam,
+	"get-task-allow": true,
+	"keychain-access-groups": ["\(beeperTeam).*"]
+]
+check("kept bundle id with foreign team still resigns", ResignEntitlements.needsResign(originalBundleID: beeperID, signedBundleID: beeperID, originalEntitlements: beeperEntitlements, teamID: beeperTeam))
+let beeper = ResignEntitlements.resign(originalBundleID: beeperID, signedBundleID: beeperID, originalEntitlements: beeperEntitlements, profileEntitlements: wildcardDevProfile, teamID: beeperTeam)
+check("wildcard application identifier becomes the concrete app id", beeper["application-identifier"] as? String == "\(beeperTeam).\(beeperID)")
+let beeperKeychain = beeper["keychain-access-groups"] as? [String] ?? []
+check("beeper shared keychain group moves to the signing team", beeperKeychain.contains("\(beeperTeam).\(beeperID).keychain.shared"))
+check("no beeper keychain group keeps the old team", !beeperKeychain.contains { $0.hasPrefix("5RAVPFYA2Q.") })
+check("developer profile without app groups drops them", beeper["com.apple.security.application-groups"] == nil)
+check("dropped beeper app groups get the helper", ResignEntitlements.compatibilityShims(for: ResignEntitlements.strippedEntitlements(original: beeperEntitlements, signed: beeper)).contains("app-groups"))
+
+var groupDevProfile = wildcardDevProfile
+groupDevProfile["com.apple.security.application-groups"] = ["group.beeper.chat.ios"]
+let beeperKeptGroup = ResignEntitlements.resign(originalBundleID: beeperID, signedBundleID: beeperID, originalEntitlements: beeperEntitlements, profileEntitlements: groupDevProfile, teamID: beeperTeam)
+check("app group the profile grants by its own name is kept", (beeperKeptGroup["com.apple.security.application-groups"] as? [String]) == ["group.beeper.chat.ios"])
+check("kept app group leaves Info.plist group alone", ResignEntitlements.aligningInfoPlistGroups(["applicationGroupIdentifier": "group.beeper.chat.ios"], signedEntitlements: beeperKeptGroup) == nil)
+
+var renamedDevProfile = wildcardDevProfile
+renamedDevProfile["com.apple.security.application-groups"] = ["group.beeper.chat.ios.\(beeperTeam)"]
+let beeperRenamed = ResignEntitlements.resign(originalBundleID: beeperID, signedBundleID: beeperID, originalEntitlements: beeperEntitlements, profileEntitlements: renamedDevProfile, teamID: beeperTeam)
+check("team-suffixed app group is used when the profile grants it", (beeperRenamed["com.apple.security.application-groups"] as? [String]) == ["group.beeper.chat.ios.\(beeperTeam)"])
+let aligned = ResignEntitlements.aligningInfoPlistGroups(["applicationGroupIdentifier": "group.beeper.chat.ios"], signedEntitlements: beeperRenamed)
+check("Info.plist app group follows the renamed group", aligned?["applicationGroupIdentifier"] as? String == "group.beeper.chat.ios.\(beeperTeam)")
+check("dropped app group leaves Info.plist group alone", ResignEntitlements.aligningInfoPlistGroups(["applicationGroupIdentifier": "group.beeper.chat.ios"], signedEntitlements: beeper) == nil)
+
+let kcDir = FileManager.default.temporaryDirectory.appendingPathComponent("assign-beeper-\(UUID().uuidString)", isDirectory: true)
+try! FileManager.default.createDirectory(at: kcDir, withIntermediateDirectories: true)
+let kcInfo: [String: Any] = ["keychainAccessGroup": "5RAVPFYA2Q.\(beeperID).keychain.shared", "applicationGroupIdentifier": "group.beeper.chat.ios"]
+try! PropertyListSerialization.data(fromPropertyList: kcInfo, format: .binary, options: 0).write(to: kcDir.appendingPathComponent("Info.plist"))
+ResignEntitlements.patchKeychainGroups(in: kcDir, groups: ["5RAVPFYA2Q.\(beeperID).keychain.shared"], teamID: beeperTeam)
+let kcPatched = (try! PropertyListSerialization.propertyList(from: Data(contentsOf: kcDir.appendingPathComponent("Info.plist")), options: [], format: nil)) as! [String: Any]
+check("binary Info.plist keychainAccessGroup moves to the signing team", kcPatched["keychainAccessGroup"] as? String == "\(beeperTeam).\(beeperID).keychain.shared")
+
 print("entitlement self-test ok")
 }
 }

@@ -41,6 +41,8 @@ enum AssignCompat {
 	static func apply(
 		app: URL,
 		helperEnabled: Bool,
+		/// 2.13.31: add the helper when the signed app lost its App Groups, even if the toggle is off.
+		helperWhenAppGroupsDropped: Bool = false,
 		originalBundleID: String,
 		signedBundleID: String,
 		mainEntitlementsURL: URL?,
@@ -88,7 +90,8 @@ enum AssignCompat {
 		let names = displayNames(removedKeys)
 		guard !names.isEmpty else { return }
 
-		let wantsHelper = helperEnabled && plans.contains { !$0.shim.isEmpty }
+		let droppedGroups = plans.contains { $0.stripped.contains("com.apple.security.application-groups") && $0.shim.contains("app-groups") }
+		let wantsHelper = (helperEnabled && plans.contains { !$0.shim.isEmpty }) || (helperWhenAppGroupsDropped && droppedGroups)
 		let dylibReady = wantsHelper && installDylib(into: app)
 		if wantsHelper && !dylibReady {
 			Logger.signing.error("Free account compatibility dylib is missing from this build of Assign, so the helper was not added.")
