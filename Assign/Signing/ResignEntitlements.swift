@@ -180,6 +180,28 @@ enum ResignEntitlements {
 		return changed ? info : nil
 	}
 
+	/// Info.plist keys that name an app group the app asks the system for.
+	static let infoPlistGroupKeys = ["applicationGroupIdentifier", "AppGroupIdentifier", "RTCAppGroupIdentifier"]
+
+	/// 2.13.31: when signing renamed an app group (for example group.x became group.x.TEAM), point the
+	/// Info.plist group keys at the renamed group, but only when the signed entitlements grant the
+	/// renamed one and not the original. Returns nil when nothing changed.
+	static func aligningInfoPlistGroups(_ info: [String: Any], signedEntitlements: [String: Any]) -> [String: Any]? {
+		let granted = strings(signedEntitlements["com.apple.security.application-groups"])
+		guard !granted.isEmpty else { return nil }
+		var info = info
+		var changed = false
+		for key in infoPlistGroupKeys {
+			guard let group = info[key] as? String, !group.isEmpty, !granted.contains(group) else { continue }
+			let renamed = granted.filter { $0.hasPrefix(group + ".") }
+			if renamed.count == 1 {
+				info[key] = renamed[0]
+				changed = true
+			}
+		}
+		return changed ? info : nil
+	}
+
 	/// Reads the plist embedded in a .mobileprovision (CMS wrapper around XML).
 	static func readProvision(_ data: Data) -> (teamID: String, entitlements: [String: Any])? {
 		guard var xml = slicePlist(data) else { return nil }
@@ -444,7 +466,17 @@ enum ResignEntitlements {
 		let originalValues = strings(original[key])
 		// The binary didn't ask for this entitlement; leave whatever the profile already grants.
 		guard !originalValues.isEmpty else { return }
-		let mapped = registerableIdentifiers(originalValues, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: teamID, forceUnique: forceUnique)
+		var mapped = registerableIdentifiers(originalValues, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: teamID, forceUnique: forceUnique)
+		// 2.13.31: when the profile grants the app's own group name (for example group.beeper.chat.ios on a
+		// developer profile that lists it), keep that name instead of dropping the group because the
+		// team-suffixed name isn't in the profile.
+		for (index, value) in originalValues.enumerated() where index < mapped.count {
+			let candidate = mapped[index]
+			if !patterns.contains(where: { self.value(candidate, matches: $0) }),
+			   patterns.contains(where: { self.value(value, matches: $0) }) {
+				mapped[index] = value
+			}
+		}
 		let allowed = mapped.filter { candidate in patterns.contains(where: { value(candidate, matches: $0) }) }
 		if allowed.isEmpty {
 			result.removeValue(forKey: key)

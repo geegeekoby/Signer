@@ -512,7 +512,12 @@ extension SigningHandler {
 	/// grants: the app's own keychain group, the original groups under the new team, and only the
 	/// app groups / iCloud containers that ended up in the profile.
 	private func _applyProfileEntitlements(originalBundleID: String, app: URL) {
-		guard let signedBundleID = _options.appIdentifier else { return }
+		// 2.13.31: certificate signing keeps the bundle ID (2.13.29), so appIdentifier is usually empty.
+		// Still rewrite when the app's entitlements belong to another team, for example old Beeper 2.4.2
+		// signed with a developer certificate. Otherwise zsign embeds the profile as it is, including a
+		// wildcard application-identifier, and the keychain group in Info.plist keeps the old team.
+		guard _options.signingOption == .default else { return }
+		let signedBundleID = _options.appIdentifier ?? originalBundleID
 		guard let cert = appCertificate,
 			  let provURL = Storage.shared.getFile(.provision, from: cert),
 			  let provData = try? Data(contentsOf: provURL),
@@ -544,7 +549,7 @@ extension SigningHandler {
 			Logger.signing.error("Couldn't write resigned entitlements: \(error.localizedDescription, privacy: .public)")
 			return
 		}
-		_rewriteSupportPlists(in: app, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: profile.teamID)
+		_rewriteSupportPlists(in: app, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: profile.teamID, signedEntitlements: resigned)
 		ResignEntitlements.patchKeychainGroups(in: app, groups: allGroups, teamID: profile.teamID)
 		Logger.signing.info("Rewrote entitlements for \(signedBundleID, privacy: .public) under team \(profile.teamID, privacy: .public)")
 	}
@@ -584,13 +589,18 @@ extension SigningHandler {
 		return urls
 	}
 
-	private func _rewriteSupportPlists(in app: URL, originalBundleID: String, signedBundleID: String, teamID: String) {
+	private func _rewriteSupportPlists(in app: URL, originalBundleID: String, signedBundleID: String, teamID: String, signedEntitlements: [String: Any]) {
 		let bundles = [app] + _enumerateFiles(at: app, where: { $0.hasSuffix(".app") || $0.hasSuffix(".appex") })
 		for bundle in bundles {
 			let url = bundle.appendingPathComponent("Info.plist")
-			guard let info = NSDictionary(contentsOf: url) as? [String: Any],
-				  let rewritten = ResignEntitlements.rewritingInfoPlist(info, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: teamID)
-			else { continue }
+			guard let info = NSDictionary(contentsOf: url) as? [String: Any] else { continue }
+			var rewritten = ResignEntitlements.rewritingInfoPlist(info, originalBundleID: originalBundleID, signedBundleID: signedBundleID, teamID: teamID) ?? info
+			// 2.13.31: the app group this bundle names in Info.plist (Beeper: applicationGroupIdentifier)
+			// follows the group the signed entitlements actually grant, when that group was renamed.
+			if let aligned = ResignEntitlements.aligningInfoPlistGroups(rewritten, signedEntitlements: signedEntitlements) {
+				rewritten = aligned
+			}
+			guard !(rewritten as NSDictionary).isEqual(to: info) else { continue }
 			(rewritten as NSDictionary).write(to: url, atomically: true)
 		}
 	}
@@ -720,9 +730,13 @@ extension SigningHandler {
 		} else {
 			profile = nil
 		}
+		// 2.13.31: a certificate that drops the app's App Groups gets the helper even when the toggle
+		// is off, the same way a free Apple ID does by default. Without the group container, apps such
+		// as old Beeper 2.4.2 stop at startup.
 		AssignCompat.apply(
 			app: app,
 			helperEnabled: _options.freeAccountCompatibility,
+			helperWhenAppGroupsDropped: true,
 			originalBundleID: originalBundleID,
 			signedBundleID: _options.appIdentifier ?? originalBundleID,
 			mainEntitlementsURL: _options.appEntitlementsFile,
