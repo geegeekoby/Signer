@@ -242,6 +242,13 @@ extension LibraryCellView {
 			selectedSigningAppPresenting = AnyApp(base: app)
 		}
 
+		// 2.13.30: an imported IPA that is already signed can be installed as it is, through iOS's own installer.
+		if !app.isSigned, CertificateInstallRoute.hasBundleSignature(app) {
+			Button(.localized("Install"), systemImage: "square.and.arrow.down") {
+				selectedInstallAppPresenting = AnyApp(base: app)
+			}
+		}
+
 		if app.isSigned {
 			Menu {
 				Button(.localized("Install on this iPhone"), systemImage: "iphone.and.arrow.forward") {
@@ -288,6 +295,13 @@ extension LibraryCellView {
 					}
 				}
 			} else if app.isSigned {
+				Button {
+					selectedInstallAppPresenting = AnyApp(base: app)
+				} label: {
+					_pill(.localized("Install"), prominent: true)
+				}
+			} else if CertificateInstallRoute.hasBundleSignature(app) {
+				// 2.13.30: already signed, so it can be installed without signing again and without pairing.
 				Button {
 					selectedInstallAppPresenting = AnyApp(base: app)
 				} label: {

@@ -90,7 +90,12 @@ final class SigningHandler: NSObject {
 			try await _removeFiles(for: movedAppPath, from: _options.removeFiles)
 		}
 		
-		try await _removePresetFiles(for: movedAppPath)
+		// 2.13.30: Signing Type Modify keeps the app's existing signature, so leave _CodeSignature and
+		// embedded.mobileprovision in place. Removing them made an already-signed IPA (for example an
+		// App Store IPA that installs when AirDropped) fail to install or crash on launch.
+		if _options.signingOption != .onlyModify {
+			try await _removePresetFiles(for: movedAppPath)
+		}
 		try await _removeWatchIfNeeded(for: movedAppPath)
 		
 		if _options.experiment_supportLiquidGlass {
@@ -115,7 +120,10 @@ final class SigningHandler: NSObject {
 		}
 		
 		// iOS "26" (19) needs special treatment
-		try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
+		// 2.13.30: Modify without injected files leaves the binaries as they are, so the existing signature stays valid.
+		if _options.signingOption != .onlyModify || !_options.injectionFiles.isEmpty {
+			try await _locateMachosAndFixupArm64eSlice(for: movedAppPath)
+		}
 		
 		if _options.appEntitlementsFile == nil, let originalBundleID {
 			_applyProfileEntitlements(originalBundleID: originalBundleID, app: movedAppPath)
@@ -258,7 +266,15 @@ extension SigningHandler {
 			infoDictionary.setObject(customVersion, forKey: "CFBundleVersion" as NSCopying)
 		}
 		
-		try infoDictionary.write(to: app.appendingPathComponent("Info.plist"))
+		// 2.13.30: Modify with no property changes doesn't rewrite Info.plist, because rewriting it can change
+		// its bytes and break the signature the app already has.
+		let plistURL = app.appendingPathComponent("Info.plist")
+		if options.signingOption == .onlyModify,
+		   let onDisk = NSDictionary(contentsOf: plistURL),
+		   onDisk.isEqual(infoDictionary) {
+			return
+		}
+		try infoDictionary.write(to: plistURL)
 	}
 	
 	private func _modifyDict(using infoDictionary: NSMutableDictionary, for image: UIImage, to app: URL) async throws {

@@ -16,15 +16,27 @@ import Security
 enum CertificateInstallRoute {
 	/// True when this signed app was signed with an imported certificate rather than an Apple ID.
 	static func usesServerInstall(for app: AppInfoPresentable) -> Bool {
-		guard app.isSigned else { return false }
+		// 2.13.30: an imported IPA that already has a signature installs through iOS's own installer too,
+		// the same way opening or AirDropping it does, with no pairing.
+		guard app.isSigned else { return hasBundleSignature(app) }
 		if let cert = Storage.shared.getCertificate(from: app) {
 			return !isAppleIDCertificate(cert)
 		}
-		// The certificate it was signed with was deleted. Fall back to the embedded profile.
+		// Not signed with a certificate in Assign (Signing Type Modify, or the certificate was deleted).
 		guard let dir = Storage.shared.getAppDirectory(for: app) else { return false }
 		let profile = dir.appendingPathComponent("embedded.mobileprovision")
-		guard FileManager.default.fileExists(atPath: profile.path) else { return false }
-		return !profileNamesAppleDevelopment(profile)
+		if FileManager.default.fileExists(atPath: profile.path) {
+			return !profileNamesAppleDevelopment(profile)
+		}
+		// 2.13.30: no profile means an App Store or ad-hoc signature that Assign didn't make with an Apple ID.
+		// If the bundle signature is still there, iOS's own installer can install it without pairing.
+		return hasBundleSignature(app)
+	}
+
+	/// True when the app bundle still has its _CodeSignature/CodeResources.
+	static func hasBundleSignature(_ app: AppInfoPresentable) -> Bool {
+		guard let dir = Storage.shared.getAppDirectory(for: app) else { return false }
+		return FileManager.default.fileExists(atPath: dir.appendingPathComponent("_CodeSignature/CodeResources").path)
 	}
 
 	/// Apple ID signing stores its key as key.pem and names the certificate "Apple ID • …".
