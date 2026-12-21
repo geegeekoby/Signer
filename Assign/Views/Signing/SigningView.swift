@@ -8,6 +8,7 @@
 import SwiftUI
 import PhotosUI
 import NimbleViews
+import CoreData
 
 // MARK: - View
 struct SigningView: View {
@@ -559,10 +560,25 @@ extension SigningView {
 			let identifier = app.identifier,
 			_temporaryOptions.identifiers[identifier] == nil
 		else { return }
-		let suffixed = "\(identifier).\(_optionsManager.options.ppqString)"
-		if _temporaryOptions.appIdentifier == nil || _temporaryOptions.appIdentifier == identifier {
-			_temporaryOptions.appIdentifier = suffixed
+		guard _temporaryOptions.appIdentifier == nil || _temporaryOptions.appIdentifier == identifier else { return }
+		// 2.13.29: installing the same app again should update the installed copy and keep its data.
+		// iOS only replaces an installed app when the bundle ID is the same, so keep the bundle ID this app
+		// was signed with before in Assign (with or without the PPQ string). If Assign hasn't signed it
+		// before, keep the IPA's own bundle ID, which is what a copy installed by another signer has.
+		if let previous = Self._previousSignedIdentifier(for: identifier), previous != identifier {
+			_temporaryOptions.appIdentifier = previous
+		} else {
+			_temporaryOptions.appIdentifier = nil
 		}
+	}
+
+	/// Bundle ID of the newest copy of this app that Assign signed before, if any. Matches the IPA's own
+	/// ID and any ID made from it by adding a suffix (PPQ string or team ID).
+	static func _previousSignedIdentifier(for identifier: String) -> String? {
+		let request = NSFetchRequest<Signed>(entityName: "Signed")
+		request.sortDescriptors = [NSSortDescriptor(key: "date", ascending: false)]
+		let all = (try? Storage.shared.container.viewContext.fetch(request)) ?? []
+		return all.compactMap { $0.identifier }.first { $0 == identifier || $0.hasPrefix(identifier + ".") }
 	}
 	
 	private func _start(share: Bool = false) {
