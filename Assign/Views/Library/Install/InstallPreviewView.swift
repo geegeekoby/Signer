@@ -9,6 +9,7 @@ import SwiftUI
 import NimbleViews
 import IDeviceSwift
 import OSLog
+import Network
 
 /// Remembers, for one install sheet, whether the install was started, whether the iOS install link was opened,
 /// and whether iOS asked the local server for the manifest or the app.
@@ -16,6 +17,11 @@ final class InstallRunState {
 	var started = false
 	var linkOpened = false
 	var iosRequested = false
+	// 2.13.29: whether the iPhone is on mobile data (without Wi-Fi). On mobile data iOS asks
+	// "Download ... Using Mobile Data?" after Install and waits for Download before fetching the app.
+	var onCellular = false
+	var pathMonitor: NWPathMonitor?
+	var startChecks = 0
 }
 
 // MARK: - View
@@ -308,17 +314,8 @@ struct InstallPreviewView: View {
 							installer.packageUrl = packageUrl
 							viewModel.status = .ready
 							// iOS 27 silently ignores itms-services installs of free Apple ID apps. Don't hang at Ready.
-							DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-								// 2.13.28: not if iOS already asked for the manifest or the app, even if the status is Ready again.
-								if case .ready = viewModel.status, !_installRun.iosRequested {
-									UIAlertController.showAlertWithOk(
-										title: .localized("Install"),
-										message: _certificateServerInstall
-											? .localized("iOS didn't start the install. Make sure you tapped Install when iOS asked, and that Assign is allowed to use the local network. You can also use Install on this iPhone from the app's menu, which uses the loopback VPN.")
-											: .localized("iOS didn't start the install. Server installs don't work on iOS 27 for apps signed with a free Apple ID. Switch to idevice in Settings › Installation, then try again.")
-									)
-								}
-							}
+							_startNetworkWatch()
+							_scheduleInstallStartCheck(after: 45)
 						}
 						
 						if case .installing = await viewModel.status {
@@ -358,6 +355,47 @@ struct InstallPreviewView: View {
 		}
 	}
 	
+	/// Watches whether the iPhone is using mobile data during this install.
+	private func _startNetworkWatch() {
+		guard _installRun.pathMonitor == nil else { return }
+		let monitor = NWPathMonitor()
+		let run = _installRun
+		monitor.pathUpdateHandler = { path in
+			let cellular = path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi)
+			DispatchQueue.main.async { run.onCellular = cellular }
+		}
+		monitor.start(queue: DispatchQueue.global(qos: .utility))
+		_installRun.pathMonitor = monitor
+	}
+
+	/// 2.13.29: "iOS didn't start the install" after 45 s at Ready, unless iOS already asked for the manifest
+	/// or the app. On mobile data iOS shows "Download ... Using Mobile Data?" after the Install tap and only
+	/// fetches the app once Download is tapped, so the status stays Ready while that question is up. On mobile
+	/// data keep checking every 15 s, for up to 10 minutes, and never put this alert over that question.
+	private func _scheduleInstallStartCheck(after delay: TimeInterval) {
+		let run = _installRun
+		run.startChecks += 1
+		DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+			// 2.13.28: not if iOS already asked for the manifest or the app, even if the status is Ready again.
+			guard case .ready = viewModel.status, !run.iosRequested else {
+				run.pathMonitor?.cancel()
+				return
+			}
+			let waited = 45 + 15 * Double(run.startChecks - 1)
+			if run.onCellular && waited < 600 {
+				_scheduleInstallStartCheck(after: 15)
+				return
+			}
+			run.pathMonitor?.cancel()
+			UIAlertController.showAlertWithOk(
+				title: .localized("Install"),
+				message: _certificateServerInstall
+					? .localized("iOS didn't start the install. Make sure you tapped Install when iOS asked, and that Assign is allowed to use the local network. You can also use Install on this iPhone from the app's menu, which uses the loopback VPN.")
+					: .localized("iOS didn't start the install. Server installs don't work on iOS 27 for apps signed with a free Apple ID. Switch to idevice in Settings › Installation, then try again.")
+			)
+		}
+	}
+
 	private func startInstallProgressPolling(
 		bundleID: String,
 		viewModel: InstallerStatusViewModel
