@@ -122,7 +122,7 @@ struct HomeView: View {
 			.fullScreenCover(item: $_signingApp) { app in
 				SigningView(app: app.base)
 			}
-			.sheet(item: $_installApp) { app in
+			.sheet(item: $_installApp, onDismiss: { InstallSheetSession.sheetClosed() }) { app in
 				InstallPreviewView(app: app.base, isSharing: app.archive)
 					.presentationDetents([.height(InstallPreviewView.sheetHeight), .medium])
 					.presentationDragIndicator(.visible)

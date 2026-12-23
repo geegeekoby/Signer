@@ -194,7 +194,7 @@ struct LibraryView: View {
 			.sheet(item: $_selectedInfoAppPresenting) { app in
 				LibraryInfoView(app: app.base)
 			}
-			.sheet(item: $_selectedInstallAppPresenting) { app in
+			.sheet(item: $_selectedInstallAppPresenting, onDismiss: { InstallSheetSession.sheetClosed() }) { app in
 				InstallPreviewView(app: app.base, isSharing: app.archive)
 					.presentationDetents([.height(InstallPreviewView.sheetHeight), .medium])
 					.presentationDragIndicator(.visible)

@@ -47,9 +47,10 @@ extension ServerInstaller {
 		let localhost = "127.0.0.1"
 		
 		if getServerMethod() == 1 {
-			return !self.getIPFix()
-				? (Self.getLocalAddress() ?? localhost)
-				: localhost
+			// 2.13.32: semi local always serves the app from 127.0.0.1. iOS's installer runs on this same
+			// iPhone, and on mobile data the Wi-Fi/cellular address (en0 / pdp_ip0) isn't a reliable way back
+			// to this iPhone, which left installs at Ready / Waiting. Loopback works on Wi-Fi and mobile data.
+			return localhost
 		} else {
 			return readCommonName() ?? localhost
 		}

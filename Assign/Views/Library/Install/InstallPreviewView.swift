@@ -24,6 +24,56 @@ final class InstallRunState {
 	var startChecks = 0
 }
 
+/// 2.13.32: the running install of one install sheet, kept outside the view.
+///
+/// A system prompt on top of Assign (the iOS install question, and on mobile data the "Download using mobile
+/// data?" question) can make SwiftUI build the sheet's content again with fresh @State / @StateObject values.
+/// Before, that built a new view model and a new local server on a new port, packaged again, and opened the
+/// itms-services link again, so iOS asked Install (and Download over mobile data) a second time, while the
+/// first server, the one iOS was fetching from, shut down. Now a rebuilt sheet gets the same install back.
+
+final class InstallSheetSession {
+	let viewModel: InstallerStatusViewModel
+	let installer: ServerInstaller
+	let run = InstallRunState()
+	let certificateServerInstall: Bool
+	let certificateServerMethod: Int
+
+	private static var current: (key: String, session: InstallSheetSession)?
+
+	private init(viewModel: InstallerStatusViewModel, installer: ServerInstaller, certificate: Bool, serverMethod: Int) {
+		self.viewModel = viewModel
+		self.installer = installer
+		self.certificateServerInstall = certificate
+		self.certificateServerMethod = serverMethod
+	}
+
+	static func key(for app: AppInfoPresentable, isSharing: Bool) -> String {
+		(app.uuid ?? app.identifier ?? "") + (isSharing ? "#share" : "#install")
+	}
+
+	/// The install already running for this sheet, or a new one.
+	static func obtain(app: AppInfoPresentable, isSharing: Bool) -> InstallSheetSession {
+		let key = key(for: app, isSharing: isSharing)
+		if let current, current.key == key {
+			return current.session
+		}
+		let certificate = !isSharing && CertificateInstallRoute.usesServerInstall(for: app)
+		let serverMethod = CertificateInstallRoute.serverMethod()
+		let idevice = !certificate && UserDefaults.standard.integer(forKey: "Assign.installationMethod") == 1
+		let viewModel = InstallerStatusViewModel(isIdevice: idevice)
+		let installer = try! ServerInstaller(app: app, viewModel: viewModel, serverMethodOverride: certificate ? serverMethod : nil)
+		let session = InstallSheetSession(viewModel: viewModel, installer: installer, certificate: certificate, serverMethod: serverMethod)
+		current = (key, session)
+		return session
+	}
+
+	/// The install sheet was closed (not just rebuilt): the next install starts fresh.
+	static func sheetClosed() {
+		current = nil
+	}
+}
+
 // MARK: - View
 struct InstallPreviewView: View {
 	@Environment(\.dismiss) var dismiss
@@ -39,7 +89,7 @@ struct InstallPreviewView: View {
 	@State private var _notifyMethod = "off"
 	// 2.13.28: onAppear can run again for the same sheet (for example when Assign comes back after the iOS
 	// install prompt is answered quickly). These are kept in a reference so a repeated appearance sees them.
-	@State private var _installRun = InstallRunState()
+	@State private var _installRun: InstallRunState
 
 	@ViewBuilder private func _notifyChoice() -> some View {
 		VStack(alignment: .leading, spacing: AssignTheme.Space.s) {
@@ -86,14 +136,13 @@ struct InstallPreviewView: View {
 	init(app: AppInfoPresentable, isSharing: Bool = false) {
 		self.app = app
 		self.isSharing = isSharing
-		let certificate = !isSharing && CertificateInstallRoute.usesServerInstall(for: app)
-		let serverMethod = CertificateInstallRoute.serverMethod()
-		_certificateServerInstall = certificate
-		_certificateServerMethod = serverMethod
-		let idevice = !certificate && UserDefaults.standard.integer(forKey: "Assign.installationMethod") == 1
-		let viewModel = InstallerStatusViewModel(isIdevice: idevice)
-		self._viewModel = StateObject(wrappedValue: viewModel)
-		self._installer = StateObject(wrappedValue: try! ServerInstaller(app: app, viewModel: viewModel, serverMethodOverride: certificate ? serverMethod : nil))
+		// 2.13.32: reuse the install if SwiftUI builds this sheet's content again (see InstallSheetSession).
+		let session = InstallSheetSession.obtain(app: app, isSharing: isSharing)
+		_certificateServerInstall = session.certificateServerInstall
+		_certificateServerMethod = session.certificateServerMethod
+		self._viewModel = StateObject(wrappedValue: session.viewModel)
+		self._installer = StateObject(wrappedValue: session.installer)
+		self._installRun = State(wrappedValue: session.run)
 	}
 
 	/// True when this install goes through the local server (itms-services) rather than idevice.
@@ -216,6 +265,12 @@ struct InstallPreviewView: View {
 			BackgroundAudioManager.shared.start()
 		}
 		#endif
+		.onAppear {
+			// 2.13.32: if the sheet's content was built again while iOS was installing, keep following progress.
+			if case .installing = viewModel.status, progressTask == nil, let bundleID = app.identifier {
+				progressTask = startInstallProgressPolling(bundleID: bundleID, viewModel: viewModel)
+			}
+		}
 		
 		.onDisappear {
 			if _errorText != nil { HeartbeatManager.shared.start(true) }
