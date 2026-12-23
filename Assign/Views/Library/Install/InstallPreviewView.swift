@@ -142,7 +142,7 @@ struct InstallPreviewView: View {
 		_certificateServerMethod = session.certificateServerMethod
 		self._viewModel = StateObject(wrappedValue: session.viewModel)
 		self._installer = StateObject(wrappedValue: session.installer)
-		self._installRun = State(wrappedValue: session.run)
+		self.__installRun = State(wrappedValue: session.run)
 	}
 
 	/// True when this install goes through the local server (itms-services) rather than idevice.
