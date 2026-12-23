@@ -99,6 +99,8 @@ struct FirstLaunchSetupView: View {
 	@State private var showNotifications = false
 	@State private var guideStart: SetupStep.Item?
 	@State private var tick = 0
+	@State private var _manualUDID = DeviceUDID.manual ?? ""
+	@State private var _manualUDIDInvalid = false
 	private let _ticker = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
 	private var steps: [FirstLaunchSetup.Step] { setup.onlySteps ?? FirstLaunchSetup.Step.allCases }
@@ -188,8 +190,7 @@ struct FirstLaunchSetupView: View {
 				Text(String.localized("From: %@. This can't be edited here. To sign for a different iPhone, use Install on: Another device on the Sign screen.", arguments: r.source))
 					.font(.footnote).foregroundStyle(.secondary)
 			} else {
-				Text(String.localized("Assign hasn't got this iPhone's UDID. Run Assign Installer on your computer again; it gives Assign the UDID."))
-					.font(.footnote).foregroundStyle(.secondary)
+				_udidEntry
 			}
 		case .install:
 			Text(done
@@ -226,6 +227,61 @@ struct FirstLaunchSetupView: View {
 					.buttonStyle(AssignSecondaryButtonStyle())
 			}
 		}
+	}
+
+	/// Shown when Assign can't work out this iPhone's UDID by itself: pick it from the signing profile's
+	/// devices (when the profile lists several), or type/paste it.
+	@ViewBuilder
+	private var _udidEntry: some View {
+		let candidates = DeviceUDID.profileCandidates()
+		if candidates.isEmpty {
+			Text(String.localized("Assign couldn't read this iPhone's UDID automatically. Copy it from Finder/iTunes, 3uTools or udid.tech and paste it below."))
+				.font(.footnote).foregroundStyle(.secondary)
+		} else {
+			Text(String.localized("Assign's signing profile lists several devices. Tap this iPhone's UDID, or paste it below."))
+				.font(.footnote).foregroundStyle(.secondary)
+			ForEach(candidates, id: \.self) { candidate in
+				Button {
+					DeviceUDID.manual = candidate
+					_manualUDID = candidate
+					_manualUDIDInvalid = false
+					AssignHaptics.success()
+					tick += 1
+				} label: {
+					HStack {
+						Text(candidate).font(.system(.footnote, design: .monospaced))
+						Spacer(minLength: 0)
+						Image(systemName: "checkmark.circle")
+					}
+				}
+				.buttonStyle(AssignSecondaryButtonStyle())
+			}
+		}
+		TextField(String.localized("Enter UDID manually"), text: $_manualUDID)
+			.textInputAutocapitalization(.characters)
+			.autocorrectionDisabled()
+			.font(.system(.footnote, design: .monospaced))
+			.textFieldStyle(.roundedBorder)
+			.onSubmit { _saveManualUDID() }
+		if _manualUDIDInvalid {
+			Text(String.localized("That doesn't look like a UDID. It should look like 00008120-000C08382EB8201E or be 40 hex digits."))
+				.font(.caption).foregroundStyle(AssignTheme.warning)
+		}
+		Button(String.localized("Save UDID")) { _saveManualUDID() }
+			.buttonStyle(AssignSecondaryButtonStyle())
+			.disabled(_manualUDID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+	}
+
+	private func _saveManualUDID() {
+		guard let u = DeviceUDID.normalised(_manualUDID) else {
+			_manualUDIDInvalid = true
+			return
+		}
+		DeviceUDID.manual = u
+		_manualUDID = u
+		_manualUDIDInvalid = false
+		AssignHaptics.success()
+		tick += 1
 	}
 
 	private func _title(_ step: FirstLaunchSetup.Step) -> String {

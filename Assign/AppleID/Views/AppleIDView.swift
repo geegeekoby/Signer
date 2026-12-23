@@ -15,6 +15,8 @@ struct AppleIDView: View {
 	@State private var isWorking = false
 	@State private var errorText: String?
 	@State private var manualUDID = DeviceUDID.manual ?? ""
+	@State private var manualUDIDInvalid = false
+	@State private var udidRefresh = 0
 	@State private var anisetteURL = AnisetteProvider.serverURL
 	@State private var confirmRetry = false
 	@State private var showAdvanced = false
@@ -146,15 +148,37 @@ struct AppleIDView: View {
 				// The UDID is read-only here. Manual entry is only offered when Assign doesn't know it at all
 				// (no installer file and no pairing file). Another device is chosen in "Sign for another device".
 				if DeviceUDID.resolve() == nil {
+					let candidates = DeviceUDID.profileCandidates()
+					if !candidates.isEmpty {
+						Text(String.localized("Assign's signing profile lists several devices. Tap this iPhone's UDID."))
+							.font(.footnote).foregroundStyle(.secondary)
+						ForEach(candidates, id: \.self) { candidate in
+							Button {
+								DeviceUDID.manual = candidate
+								manualUDID = candidate
+								manualUDIDInvalid = false
+								udidRefresh += 1
+								AssignHaptics.success()
+							} label: {
+								HStack {
+									Text(candidate).font(.footnote.monospaced())
+									Spacer()
+									Image(systemName: "checkmark.circle")
+								}
+							}
+						}
+					}
 					TextField(String.localized("Enter UDID manually"), text: $manualUDID)
 						.textInputAutocapitalization(.never)
 						.autocorrectionDisabled()
 						.font(.footnote.monospaced())
-						.onSubmit { DeviceUDID.manual = manualUDID }
-					Button(String.localized("Save UDID")) {
-						AssignHaptics.success()
-						DeviceUDID.manual = manualUDID
+						.onSubmit { _saveManualUDID() }
+						.onChange(of: manualUDID) { _ in manualUDIDInvalid = false }
+					if manualUDIDInvalid {
+						Text(String.localized("That doesn't look like a UDID. It should look like 00008120-000C08382EB8201E or be 40 hex digits."))
+							.font(.caption).foregroundStyle(.red)
 					}
+					Button(String.localized("Save UDID")) { _saveManualUDID() }
 				}
 			} header: {
 				Text(String.localized("This Device"))
@@ -162,7 +186,7 @@ struct AppleIDView: View {
 				if DeviceUDID.resolve() != nil {
 					Text(String.localized("Used automatically. To sign for a different iPhone, use Sign for another device."))
 				} else {
-					Text(String.localized("The computer installer saves this iPhone's UDID in Assign. Without it, copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
+					Text(String.localized("Assign reads this iPhone's UDID from its signing profile when it can. Otherwise, copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
 				}
 			}
 
@@ -262,6 +286,18 @@ struct AppleIDView: View {
 			}
 			isWorking = false
 		}
+	}
+
+	private func _saveManualUDID() {
+		guard let u = DeviceUDID.normalised(manualUDID) else {
+			manualUDIDInvalid = true
+			return
+		}
+		DeviceUDID.manual = u
+		manualUDID = u
+		manualUDIDInvalid = false
+		udidRefresh += 1
+		AssignHaptics.success()
 	}
 }
 

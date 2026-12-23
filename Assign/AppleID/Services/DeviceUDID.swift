@@ -5,7 +5,8 @@
 //  Part of Assign (GPL-3.0-or-later).
 //  Works out this device's UDID for device registration.
 //  Order: device.json written by the computer installer > pairing file (already used for IDevice installs;
-//  the installer stamps its UDID key) > UDID learned from on-device pairing > manual entry (only when the
+//  the installer stamps its UDID key) > UDID learned from on-device pairing > AssignUDID stamped in Info.plist >
+//  the only device in Assign's own signing profile > manual entry (only when the
 //  installer didn't provide one) > MobileGestalt (jailbroken/entitled builds only).
 //
 
@@ -78,10 +79,53 @@ enum DeviceUDID {
 		return fn("UniqueDeviceID" as CFString)?.takeRetainedValue() as? String
 	}
 
+	/// UDID stamped into Assign's Info.plist by the signer (AssignUDID), if any.
+	static func fromInfoPlist() -> String? {
+		guard let s = Bundle.main.object(forInfoDictionaryKey: "AssignUDID") as? String else { return nil }
+		let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard isPlausible(t) else { return nil }
+		return t.uppercased()
+	}
+
+	/// Devices listed in this copy of Assign's own embedded provisioning profile. A free Apple ID or
+	/// single-device profile lists only this iPhone; ad-hoc profiles can list several.
+	static func fromOwnProfile() -> [String] {
+		guard
+			let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+			let data = try? Data(contentsOf: url),
+			let start = data.range(of: Data("<?xml".utf8)),
+			let end = data.range(of: Data("</plist>".utf8), options: .backwards),
+			start.lowerBound < end.upperBound,
+			let dict = try? PropertyListSerialization.propertyList(from: Data(data[start.lowerBound..<end.upperBound]), options: [], format: nil) as? [String: Any],
+			let devices = dict["ProvisionedDevices"] as? [String]
+		else { return [] }
+		var seen = Set<String>()
+		var out: [String] = []
+		for d in devices {
+			let t = d.trimmingCharacters(in: .whitespacesAndNewlines)
+			guard isPlausible(t) else { continue }
+			let u = t.uppercased()
+			if seen.insert(u).inserted { out.append(u) }
+		}
+		return out
+	}
+
+	/// UDIDs to offer as tappable choices when the signing profile lists more than one device.
+	static func profileCandidates() -> [String] {
+		let all = fromOwnProfile()
+		return all.count > 1 ? all : []
+	}
+
 	static func resolve() -> (udid: String, source: String)? {
 		if let i = fromInstaller() { return i }
 		if let s = UserDefaults.standard.string(forKey: "Assign.direct.pairedUDID"), !s.isEmpty { return (s, "Paired on this iPhone") }
-		if let m = manual { return (m, "Entered manually") }
+		if let p = fromInfoPlist() { return (p, "Assign's Info.plist") }
+		let own = fromOwnProfile()
+		if own.count == 1 { return (own[0], "Assign's signing profile") }
+		if let m = manual {
+			let t = m.trimmingCharacters(in: .whitespacesAndNewlines)
+			return (isPlausible(t) ? t.uppercased() : m, "Entered manually")
+		}
 		if let g = fromMobileGestalt() { return (g, "MobileGestalt") }
 		return nil
 	}
