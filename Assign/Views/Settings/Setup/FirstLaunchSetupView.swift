@@ -149,6 +149,11 @@ struct FirstLaunchSetupView: View {
 			.sheet(isPresented: $showNotifications, onDismiss: { tick += 1 }) { NavigationView { NotificationsView() } }
 			.sheet(item: $guideStart, onDismiss: { direct.refreshVPN(); tick += 1 }) { item in SetupGuideView(start: item.step) }
 			.onReceive(_ticker) { _ in tick += 1 }
+			.onReceive(NotificationCenter.default.publisher(for: .assignUDIDReceived)) { _ in
+				_manualUDID = DeviceUDID.manual ?? _manualUDID
+				_manualUDIDInvalid = false
+				tick += 1
+			}
 		}
 		.interactiveDismissDisabled(!setup.completed && !setup.requiredDone)
 	}
@@ -235,7 +240,7 @@ struct FirstLaunchSetupView: View {
 	private var _udidEntry: some View {
 		let candidates = DeviceUDID.profileCandidates()
 		if candidates.isEmpty {
-			Text(String.localized("Assign couldn't read this iPhone's UDID automatically. Copy it from Finder/iTunes, 3uTools or udid.tech and paste it below."))
+			Text(String.localized("Assign couldn't read this iPhone's UDID automatically. Tap Get UDID, or copy it from Finder/iTunes, 3uTools or udid.tech and paste it below."))
 				.font(.footnote).foregroundStyle(.secondary)
 		} else {
 			Text(String.localized("Assign's signing profile lists several devices. Tap this iPhone's UDID, or paste it below."))
@@ -257,6 +262,14 @@ struct FirstLaunchSetupView: View {
 				.buttonStyle(AssignSecondaryButtonStyle())
 			}
 		}
+		Button {
+			DeviceUDID.startGetUDID()
+		} label: {
+			Label(String.localized("Get UDID"), systemImage: "arrow.down.circle")
+		}
+		.buttonStyle(AssignPrimaryButtonStyle())
+		Text(String.localized("Tap Get UDID, allow the profile download in Safari, then install it in Settings › Profile Downloaded. iOS sends the UDID back to Assign."))
+			.font(.caption).foregroundStyle(.secondary)
 		TextField(String.localized("Enter UDID manually"), text: $_manualUDID)
 			.textInputAutocapitalization(.characters)
 			.autocorrectionDisabled()

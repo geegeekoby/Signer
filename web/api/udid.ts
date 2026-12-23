@@ -16,10 +16,20 @@ export async function GET(req: Request) {
     if (!sid) return json({ error: "This page is out of date. Reload it and try again." }, 400);
     return json({ token: makeEnrollToken(Date.now(), sid) });
   }
+  // The Assign app's "Get UDID" button (2.13.34+): no sign-in and no page-load id. iOS posts the device
+  // attributes back here and the reply redirects straight into the app (assign://udid?value=<UDID>).
+  if (url.searchParams.get("app") === "1") {
+    const cb = origin(req) + "/api/udid?app=1";
+    return profileResponse(cb);
+  }
   const t = url.searchParams.get("t");
   const sid = enrollSid(t);
   if (typeof sid !== "string") return expiredPage(); // invalid, expired, or issued without a page-load id
   const cb = origin(req) + "/api/udid?t=" + encodeURIComponent(t!);
+  return profileResponse(cb);
+}
+
+function profileResponse(cb: string) {
   const profile = plist.build({
     PayloadContent: { URL: cb, DeviceAttributes: ["UDID", "PRODUCT", "VERSION"] },
     PayloadOrganization: "Assign", PayloadDisplayName: "Assign – read device ID",
@@ -31,6 +41,16 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   // iOS's profile installer posts here without any cookies: only the token in the URL authorises it.
+  if (new URL(req.url).searchParams.get("app") === "1") {
+    const xml = extractPlist(Buffer.from(await req.arrayBuffer()));
+    if (!xml) return new Response("bad request", { status: 400 });
+    let d: any;
+    try { d = plist.parse(xml); } catch { return new Response("bad request", { status: 400 }); }
+    const udid = String(d.UDID ?? "").trim().toUpperCase();
+    if (!/^([0-9A-F]{8}-[0-9A-F]{16}|[0-9A-F]{40})$/.test(udid)) return new Response("no udid", { status: 400 });
+    // Nothing is stored: the UDID only goes back to the iPhone that sent it, via the app's URL scheme.
+    return new Response(null, { status: 301, headers: { location: "assign://udid?value=" + encodeURIComponent(udid), "cache-control": "no-store" } });
+  }
   const t = new URL(req.url).searchParams.get("t");
   const sid = enrollSid(t);
   if (typeof sid !== "string") return new Response("This enrollment link has expired. Reload Assign Web and try again.", { status: 403 });

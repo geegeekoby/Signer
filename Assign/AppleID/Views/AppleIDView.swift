@@ -7,6 +7,7 @@
 
 import SwiftUI
 import NimbleExtensions
+import UIKit
 
 struct AppleIDView: View {
 	@ObservedObject private var manager = AppleIDManager.shared
@@ -168,6 +169,11 @@ struct AppleIDView: View {
 							}
 						}
 					}
+					Button {
+						DeviceUDID.startGetUDID()
+					} label: {
+						Label(String.localized("Get UDID"), systemImage: "arrow.down.circle")
+					}
 					TextField(String.localized("Enter UDID manually"), text: $manualUDID)
 						.textInputAutocapitalization(.never)
 						.autocorrectionDisabled()
@@ -186,7 +192,7 @@ struct AppleIDView: View {
 				if DeviceUDID.resolve() != nil {
 					Text(String.localized("Used automatically. To sign for a different iPhone, use Sign for another device."))
 				} else {
-					Text(String.localized("Assign reads this iPhone's UDID from its signing profile when it can. Otherwise, copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
+					Text(String.localized("Assign reads this iPhone's UDID from its signing profile when it can. Otherwise, tap Get UDID and install the profile it downloads, or copy the UDID from Finder/iTunes, 3uTools or udid.tech and paste it here."))
 				}
 			}
 
@@ -222,6 +228,15 @@ struct AppleIDView: View {
 		.scrollDismissesKeyboard(.interactively)
 		.assignTabBarClearance()
 		.navigationTitle(String.localized("Apple ID"))
+		.onReceive(NotificationCenter.default.publisher(for: .assignUDIDReceived)) { _ in
+			manualUDID = DeviceUDID.manual ?? manualUDID
+			manualUDIDInvalid = false
+			udidRefresh += 1
+		}
+		.onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+			// The local fallback saves the UDID when iOS posts it, even if the redirect back doesn't open Assign.
+			udidRefresh += 1
+		}
 		.confirmationDialog(
 			String.localized("Try signing in again?"),
 			isPresented: $confirmRetry,

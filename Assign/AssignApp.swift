@@ -79,6 +79,8 @@ struct AssignApp: App {
 	
 	private func _handleURL(_ url: URL) {
 		if url.scheme == "assign" {
+			/// assign://udid?value=<UDID> (or ?udid=<UDID>): UDID sent back by the Get UDID profile.
+			if DeviceUDID.handleReturnURL(url) { return }
 			/// assign://run?id=<id> (or assign://run/<id>): open a Run in Assign app directly.
 			if url.host == "run" {
 				let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
