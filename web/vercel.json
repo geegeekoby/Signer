@@ -10,20 +10,32 @@
     {
       "source": "/ota/(.*\\.ipa)",
       "headers": [
-        { "key": "Content-Type", "value": "application/x-itunes-ipa" }
+        {
+          "key": "Content-Type",
+          "value": "application/x-itunes-ipa"
+        }
       ]
     },
     {
       "source": "/ota/(.*\\.plist)",
       "headers": [
-        { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+        {
+          "key": "Content-Type",
+          "value": "text/xml; charset=utf-8"
+        }
       ]
     },
     {
       "source": "/((?!dns-query|shield).*)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, max-age=0, must-revalidate" },
-        { "key": "Pragma", "value": "no-cache" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        }
       ]
     },
     {
@@ -46,6 +58,10 @@
   ],
   "buildCommand": "npm run build",
   "rewrites": [
+    {
+      "source": "/ota/assign-manifest.plist",
+      "destination": "/api/ota-manifest"
+    },
     {
       "source": "/ota/Assign-2.13.34-signed.ipa",
       "destination": "https://raw.githubusercontent.com/geegeekoby/Signer/3dd8fb1f2e9f4ea6b93b9ee82d938ddc71cc3a3d/web/public/ota/Assign-2.13.34-signed.ipa"
