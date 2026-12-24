@@ -8,6 +8,18 @@
   ],
   "headers": [
     {
+      "source": "/ota/(.*\\.ipa)",
+      "headers": [
+        { "key": "Content-Type", "value": "application/x-itunes-ipa" }
+      ]
+    },
+    {
+      "source": "/ota/(.*\\.plist)",
+      "headers": [
+        { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+      ]
+    },
+    {
       "source": "/((?!dns-query|shield).*)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store, max-age=0, must-revalidate" },
@@ -34,6 +46,10 @@
   ],
   "buildCommand": "npm run build",
   "rewrites": [
+    {
+      "source": "/ota/Assign-2.13.34-signed.ipa",
+      "destination": "https://github.com/geegeekoby/Signer/releases/download/assign-signed-2.13.34-ota/Assign-2.13.34-signed.ipa"
+    },
     {
       "source": "/ipa/:id/:rand/app.ipa",
       "destination": "https://ncehpqs02jn8fa9f.public.blob.vercel-storage.com/signed/:id/:rand/app.ipa"
