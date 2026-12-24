@@ -24,9 +24,20 @@ details.card>summary{list-style:none}details.card>summary::-webkit-details-marke
 </style></head><body>
 <h1>Assign Web</h1><p class="sub">Assign's companion page: connect the app, get Cloud notifications and block revokes.</p>
 
-<div id="installAssign" class="card"><h2>Install Assign 2.13.34</h2>
-<div class="mut fg">Your signed Assign app, ready to install straight from Safari. Tap <b>Install Assign</b>, then tap <b>Install</b> when iOS asks.</div>
-<a class="btn" href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2Fsigner-web-ten.vercel.app%2Fapi%2Fota-manifest">Install Assign 2.13.34</a></div>
+<div id="installAssign" class="card shield"><h2>Install Assign 2.13.34 <span class="badge local">anti-revoke</span></h2>
+<div class="mut fg">Your signed Assign app, installed straight from Safari, with <b>Assign Shield</b> (the anti-revoke DNS profile) so it keeps installing and opening even if its signing certificate is revoked later.</div>
+<div class="step"><h2><span class="n">1</span>Turn on anti-revoke first</h2>
+<div class="mut fg">Assign Shield stops your iPhone asking Apple whether the certificate was revoked. Do this <b>before</b> installing, especially if the certificate may already be revoked.</div>
+<a class="btn" href="/shield.mobileconfig">Install Assign Shield (anti-revoke)</a>
+<ol class="st"><li>Tap the button, then Allow when Safari asks to download a profile.</li>
+<li>Open Settings and tap <b>Profile Downloaded</b>, then <b>Install</b>.</li>
+<li>Settings › General › <b>VPN &amp; Device Management</b> › <b>DNS</b>: make sure <b>Assign Shield</b> is selected. Skip this step if it's already on.</li></ol></div>
+<div class="step"><h2><span class="n">2</span>Install Assign</h2>
+<a class="btn" href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2Fsigner-web-ten.vercel.app%2Fapi%2Fota-manifest">Install Assign 2.13.34</a>
+<div class="mut" style="margin-top:8px">Tap <b>Install Assign</b>, then tap <b>Install</b> when iOS asks.</div></div>
+<div class="step"><h2><span class="n">3</span>First launch</h2>
+<div class="mut fg">This build is signed with an enterprise certificate. The first time it opens, iOS has to verify that developer online. If iOS says <b>Unable to Verify App</b>, switch Shield off for a moment (Settings › General › VPN &amp; Device Management › DNS), open Assign, and if asked trust the developer in VPN &amp; Device Management. Then select <b>Assign Shield</b> again so revokes stay blocked. Keep Shield on after that.</div></div>
+</div>
 
 <div id="gate" class="card"><h2>Owner passcode</h2>
 <input id="pc" type="password" autocomplete="current-password" placeholder="Passcode"><button id="pcb">Unlock</button><div id="pce" class="err"></div><noscript><div class="err">JavaScript is turned off, so this page can't work. Turn it on in Settings → Safari → Advanced.</div></noscript></div>
