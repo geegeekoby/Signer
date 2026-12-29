@@ -30,6 +30,8 @@ enum AssignCompat {
 		var stripped: [String]
 		var shim: [String]
 		var groups: [String]
+		var keychainGroup: String?
+		var signedEntitlements: [String: Any]
 		var bundle: URL
 		var executable: URL
 		var isMain: Bool
@@ -53,12 +55,17 @@ enum AssignCompat {
 		latest = nil
 		guard let mainSigned = dictionary(at: mainEntitlementsURL) ?? profile?.entitlements else { return }
 
+		let signingTeamID = profile?.teamID ?? (mainSigned["com.apple.developer.team-identifier"] as? String) ?? ""
 		var plans: [BundlePlan] = []
 		if let exec = Bundle(url: app)?.executableURL, isPhoneBundle(app) {
 			let original = cachedEntitlements[exec.path] ?? BundleEntitlements.read(executable: exec)
-			plans.append(makePlan(bundle: app, executable: exec, isMain: true, original: original, signed: mainSigned))
+			let needKeychain = ResignEntitlements.needsAutomaticKeychainShim(bundleID: originalBundleID)
+				|| (!signingTeamID.isEmpty && ResignEntitlements.foreignTeam(original, teamID: signingTeamID))
+				|| originalBundleID != signedBundleID
+			plans.append(makePlan(bundle: app, executable: exec, isMain: true, original: original, signed: mainSigned, needsKeychain: needKeychain))
 		}
 
+		let mainNeedsKeychain = plans.first?.shim.contains("keychain") ?? false
 		let fm = FileManager.default
 		for folder in ["PlugIns", "Extensions"] {
 			let folderURL = app.appendingPathComponent(folder)
@@ -71,7 +78,9 @@ enum AssignCompat {
 				let originalID = mappedOriginalID(signedID, originalBundleID: originalBundleID, signedBundleID: signedBundleID)
 				let original = cachedEntitlements[exec.path] ?? BundleEntitlements.read(executable: exec)
 				let signed: [String: Any]
+				let extTeamID: String
 				if let data = extensionProfiles[signedID], let parsed = ResignEntitlements.readProvision(data) {
+					extTeamID = parsed.teamID
 					signed = finalEntitlements(
 						original: original,
 						originalBundleID: originalID,
@@ -80,18 +89,32 @@ enum AssignCompat {
 						profileEntitlements: parsed.entitlements
 					)
 				} else {
+					extTeamID = signingTeamID
 					signed = mainSigned
 				}
-				plans.append(makePlan(bundle: bundle, executable: exec, isMain: false, original: original, signed: signed))
+				let needKeychain = mainNeedsKeychain
+					|| ResignEntitlements.needsAutomaticKeychainShim(bundleID: originalID)
+					|| (!extTeamID.isEmpty && ResignEntitlements.foreignTeam(original, teamID: extTeamID))
+					|| originalID != signedID
+				plans.append(makePlan(bundle: bundle, executable: exec, isMain: false, original: original, signed: signed, needsKeychain: needKeychain))
 			}
+		}
+
+		let sharedKeychainGroup = ResignEntitlements.preferredSharedKeychainGroup(
+			mainSigned: mainSigned,
+			extensionSigned: plans.filter { !$0.isMain }.map(\.signedEntitlements)
+		)
+		for idx in plans.indices where plans[idx].shim.contains("keychain") {
+			plans[idx].keychainGroup = sharedKeychainGroup
 		}
 
 		let removedKeys = plans.flatMap(\.stripped)
 		let names = displayNames(removedKeys)
-		guard !names.isEmpty else { return }
+		let wantsKeychain = plans.contains { $0.shim.contains("keychain") }
+		guard !names.isEmpty || wantsKeychain else { return }
 
 		let droppedGroups = plans.contains { $0.stripped.contains("com.apple.security.application-groups") && $0.shim.contains("app-groups") }
-		let wantsHelper = (helperEnabled && plans.contains { !$0.shim.isEmpty }) || (helperWhenAppGroupsDropped && droppedGroups)
+		let wantsHelper = wantsKeychain || (helperEnabled && plans.contains { !$0.shim.isEmpty }) || (helperWhenAppGroupsDropped && droppedGroups)
 		let dylibReady = wantsHelper && installDylib(into: app)
 		if wantsHelper && !dylibReady {
 			Logger.signing.error("Free account compatibility dylib is missing from this build of Assign, so the helper was not added.")
@@ -110,7 +133,7 @@ enum AssignCompat {
 			}
 		}
 
-		let hooked = ["siri", "app-groups", "push", "icloud"].filter { id in
+		let hooked = ["siri", "app-groups", "push", "icloud", "keychain"].filter { id in
 			installed.values.contains { $0.contains(id) }
 		}
 		let helper = !hooked.isEmpty
@@ -121,9 +144,11 @@ enum AssignCompat {
 			}
 		}
 
-		let report = Report(names: names, shimmed: hooked, helper: helper, message: message(helper: helper, shimmed: hooked))
-		latest = report
-		Logger.signing.info("Removed entitlements: \(names.joined(separator: ", "), privacy: .public)")
+		if !names.isEmpty {
+			let report = Report(names: names, shimmed: hooked, helper: helper, message: message(helper: helper, shimmed: hooked))
+			latest = report
+			Logger.signing.info("Removed entitlements: \(names.joined(separator: ", "), privacy: .public)")
+		}
 	}
 
 	static func savedReport(for app: AppInfoPresentable) -> Report? {
@@ -142,6 +167,7 @@ enum AssignCompat {
 		case "app-groups": return String.localized("App Groups")
 		case "push": return String.localized("Push")
 		case "icloud": return String.localized("iCloud")
+		case "keychain": return String.localized("Keychain")
 		default: return id
 		}
 	}
@@ -156,12 +182,18 @@ enum AssignCompat {
 
 	// MARK: - Private
 
-	private static func makePlan(bundle: URL, executable: URL, isMain: Bool, original: [String: Any], signed: [String: Any]) -> BundlePlan {
+	private static func makePlan(bundle: URL, executable: URL, isMain: Bool, original: [String: Any], signed: [String: Any], needsKeychain: Bool) -> BundlePlan {
 		let stripped = ResignEntitlements.strippedEntitlements(original: original, signed: signed)
+		var shims = ResignEntitlements.compatibilityShims(for: stripped)
+		if needsKeychain && !shims.contains("keychain") {
+			shims.append("keychain")
+		}
 		return BundlePlan(
 			stripped: stripped,
-			shim: ResignEntitlements.compatibilityShims(for: stripped),
+			shim: shims,
 			groups: ResignEntitlements.strings(original["com.apple.security.application-groups"]),
+			keychainGroup: nil,
+			signedEntitlements: signed,
 			bundle: bundle,
 			executable: executable,
 			isMain: isMain
@@ -272,6 +304,12 @@ enum AssignCompat {
 			"shim": installedShim,
 			"groups": plan.groups
 		]
+		if installedShim.contains("keychain") {
+			if let kc = plan.keychainGroup, !kc.isEmpty {
+				dict["keychainGroup"] = kc
+			}
+			dict["keychainRelaxAccess"] = true
+		}
 		if plan.isMain {
 			dict["allStrippedNames"] = names
 			dict["allShim"] = allShim

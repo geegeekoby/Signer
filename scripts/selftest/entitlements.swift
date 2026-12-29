@@ -242,5 +242,22 @@ let kcPatched = (try! PropertyListSerialization.propertyList(from: Data(contents
 check("binary Info.plist keychainAccessGroup moves to the signing team", kcPatched["keychainAccessGroup"] as? String == "\(beeperTeam).\(beeperID).keychain.shared")
 
 print("entitlement self-test ok")
+check("automatic keychain shim for Messenger", ResignEntitlements.needsAutomaticKeychainShim(bundleID: "com.facebook.Messenger"))
+check("automatic keychain shim for Messenger extension", ResignEntitlements.needsAutomaticKeychainShim(bundleID: "com.facebook.Messenger.NotificationServiceExtension"))
+check("automatic keychain shim for Instagram", ResignEntitlements.needsAutomaticKeychainShim(bundleID: "com.burbn.instagram"))
+check("automatic keychain shim for Facebook", ResignEntitlements.needsAutomaticKeychainShim(bundleID: "com.facebook.Facebook"))
+check("automatic keychain shim for Beeper", ResignEntitlements.needsAutomaticKeychainShim(bundleID: "com.automattic.beeper"))
+check("unrelated bundle id not hardcoded", !ResignEntitlements.needsAutomaticKeychainShim(bundleID: "com.example.demo"))
+
+let msgMainSigned: [String: Any] = [
+	"application-identifier": "\(team).com.facebook.Messenger",
+	"keychain-access-groups": ["\(team).com.facebook.Messenger", "\(team).platformFamily", "\(team).*"]
+]
+let msgExtSigned: [String: Any] = [
+	"application-identifier": "\(team).com.facebook.Messenger.NotificationServiceExtension",
+	"keychain-access-groups": ["\(team).com.facebook.Messenger.NotificationServiceExtension", "\(team).platformFamily", "\(team).*"]
+]
+check("shared keychain group picks common non-wildcard group", ResignEntitlements.preferredSharedKeychainGroup(mainSigned: msgMainSigned, extensionSigned: [msgExtSigned]) == "\(team).platformFamily")
+
 }
 }

@@ -529,6 +529,9 @@ extension SigningHandler {
 			let entitlements = BundleEntitlements.read(executable: exec)
 			_entitlementsByExecutable[exec.path] = entitlements
 			allGroups.append(contentsOf: ResignEntitlements.strings(entitlements["keychain-access-groups"]))
+			if let appID = entitlements["application-identifier"] as? String, !appID.isEmpty {
+				allGroups.append(appID)
+			}
 		}
 		let mainEntitlements = BundleEntitlements.readApp(app)
 		guard ResignEntitlements.needsResign(originalBundleID: originalBundleID, signedBundleID: signedBundleID, originalEntitlements: mainEntitlements, teamID: profile.teamID) else { return }

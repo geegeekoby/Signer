@@ -102,7 +102,7 @@ jobs:
       - name: Build compatibility dylib (arm64, bundled as base64)
         run: |
           xcrun -sdk iphoneos clang -arch arm64 -dynamiclib -fobjc-arc \
-            -mios-version-min=14.0 -framework Foundation \
+            -mios-version-min=14.0 -framework Foundation -framework Security \
             -install_name @rpath/AssignCompat.dylib \
             -o /tmp/AssignCompat.dylib native/assign-compat/AssignCompat.m
           codesign -s - --timestamp=none /tmp/AssignCompat.dylib || true

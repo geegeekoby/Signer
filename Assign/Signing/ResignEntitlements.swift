@@ -251,6 +251,38 @@ enum ResignEntitlements {
 		return true
 	}
 
+	/// Apps that assemble keychain access groups at runtime (such as Meta apps formatting
+	/// `T84QZS65DQ.%@`) or are known to lose sessions when resigned under another team.
+	static func needsAutomaticKeychainShim(bundleID: String) -> Bool {
+		let lower = bundleID.lowercased()
+		return lower.hasPrefix("com.facebook.")
+			|| lower == "com.burbn.instagram"
+			|| lower.hasPrefix("com.burbn.instagram.")
+			|| lower.hasPrefix("com.beeper.")
+			|| lower.hasPrefix("im.beeper.")
+			|| lower.hasPrefix("com.automattic.beeper")
+	}
+
+	/// Picks a single non-wildcard keychain access group granted to the main app (and shared with
+	/// extensions when present) so the runtime keychain shim maps unentitled groups consistently
+	/// across the main app and its extensions.
+	static func preferredSharedKeychainGroup(mainSigned: [String: Any], extensionSigned: [[String: Any]]) -> String? {
+		let mainGroups = strings(mainSigned["keychain-access-groups"]).filter { !$0.contains("*") }
+		if !extensionSigned.isEmpty {
+			let extSets = extensionSigned.map { Set(strings($0["keychain-access-groups"])) }
+			for group in mainGroups {
+				if extSets.contains(where: { $0.contains(group) }) {
+					return group
+				}
+			}
+		}
+		if let first = mainGroups.first { return first }
+		if let appID = mainSigned["application-identifier"] as? String, !appID.isEmpty, !appID.contains("*") {
+			return appID
+		}
+		return nil
+	}
+
 	/// Capabilities the compatibility helper knows how to soften, in a stable order.
 	/// Anything else that was removed is still recorded, but left alone.
 	static func compatibilityShims(for stripped: [String]) -> [String] {

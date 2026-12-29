@@ -9,12 +9,17 @@
 //
 
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <os/log.h>
 #import <dlfcn.h>
+#import <mach/mach.h>
 #import <mach-o/dyld.h>
+#import <mach-o/loader.h>
+#import <pthread.h>
 #import <stdlib.h>
+#import <string.h>
 #import <limits.h>
 
 static NSDictionary *gConfig;
@@ -22,6 +27,8 @@ static BOOL gWantSiri;
 static BOOL gWantGroups;
 static BOOL gWantPush;
 static BOOL gWantCloud;
+static BOOL gWantKeychain;
+static BOOL gWantKeychainRelaxAccess;
 
 static os_log_t ACLog(void) {
 	static os_log_t log;
@@ -735,6 +742,417 @@ static void ACHookCloud(void) {
 	os_log(ACLog(), "CloudKit shimmed: defaultContainer %{public}s, containerWithIdentifier %{public}s", def ? "yes" : "no", named ? "yes" : "no");
 }
 
+
+#pragma mark - Keychain access groups & accessibility (GOT rebinding for sideloaded apps)
+
+typedef OSStatus (*ACSecItemAddFn)(CFDictionaryRef, CFTypeRef *);
+typedef OSStatus (*ACSecItemCopyMatchingFn)(CFDictionaryRef, CFTypeRef *);
+typedef OSStatus (*ACSecItemUpdateFn)(CFDictionaryRef, CFDictionaryRef);
+typedef OSStatus (*ACSecItemDeleteFn)(CFDictionaryRef);
+
+static ACSecItemAddFn ac_orig_SecItemAdd;
+static ACSecItemCopyMatchingFn ac_orig_SecItemCopyMatching;
+static ACSecItemUpdateFn ac_orig_SecItemUpdate;
+static ACSecItemDeleteFn ac_orig_SecItemDelete;
+
+static NSArray<NSString *> *gAllowedKeychainGroups;
+static NSString *gProcessTeamPrefix;
+static NSString *gFallbackKeychainGroup;
+static const void *gSelfImageHeader;
+static pthread_mutex_t gKeychainRebindLock = PTHREAD_MUTEX_INITIALIZER;
+static CFMutableSetRef gKeychainReboundImages;
+static NSInteger gKeychainCallLogCount;
+static BOOL gKeychainHooked;
+
+static NSString *ACKeychainLogPath(void) {
+	static NSString *path;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSFileManager *fm = [NSFileManager defaultManager];
+		NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+		if (docs) {
+			path = [docs.path stringByAppendingPathComponent:@"AssignCompat-keychain.log"];
+		} else {
+			NSURL *appSup = [fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+			NSString *dir = appSup ? [appSup.path stringByAppendingPathComponent:@"AssignCompat"] : NSTemporaryDirectory();
+			[fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+			path = [dir stringByAppendingPathComponent:@"AssignCompat-keychain.log"];
+		}
+		NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+		if ([attrs fileSize] > 128 * 1024) {
+			[@"" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+		}
+	});
+	return path;
+}
+
+static void ACKeychainLog(NSString *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+	va_end(ap);
+	os_log(ACLog(), "keychain: %{public}@", msg);
+
+	static dispatch_queue_t logQ;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		logQ = dispatch_queue_create("com.geegeekoby.assign.compat.kclog", DISPATCH_QUEUE_SERIAL);
+	});
+	NSString *path = ACKeychainLogPath();
+	if (path.length == 0) return;
+	NSString *line = [NSString stringWithFormat:@"[%.3f] %@\n", [[NSDate date] timeIntervalSince1970], msg];
+	dispatch_async(logQ, ^{
+		NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+		if (!fh) {
+			[line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+			return;
+		}
+		[fh seekToEndOfFile];
+		NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+		if (data) [fh writeData:data];
+		[fh closeFile];
+	});
+}
+
+static id ACCopyEntitlementValue(NSString *key) {
+	ACLoadSecTask();
+	if (!ac_secCreate || !ac_secCopy || key.length == 0) return nil;
+	ACSecTaskRef task = ac_secCreate(NULL);
+	if (!task) return nil;
+	CFTypeRef value = ac_secCopy(task, (__bridge CFStringRef)key, NULL);
+	CFRelease(task);
+	return value ? CFBridgingRelease(value) : nil;
+}
+
+static NSString *ACTeamPrefixOf(NSString *identifier) {
+	if (![identifier isKindOfClass:[NSString class]] || identifier.length <= 11) return nil;
+	if ([identifier characterAtIndex:10] != '.') return nil;
+	for (NSUInteger i = 0; i < 10; i++) {
+		unichar c = [identifier characterAtIndex:i];
+		BOOL ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z');
+		if (!ok) return nil;
+	}
+	return [identifier substringToIndex:10];
+}
+
+static BOOL ACGroupMatchesPattern(NSString *group, NSString *pattern) {
+	if (group.length == 0 || pattern.length == 0) return NO;
+	if ([group isEqualToString:pattern]) return YES;
+	if ([pattern hasSuffix:@".*"] && pattern.length > 2) {
+		NSString *prefix = [pattern substringToIndex:pattern.length - 1]; // keeps trailing '.'
+		return [group hasPrefix:prefix];
+	}
+	return NO;
+}
+
+static BOOL ACGroupIsAllowed(NSString *group) {
+	if (group.length == 0 || gAllowedKeychainGroups.count == 0) return NO;
+	for (NSString *pat in gAllowedKeychainGroups) {
+		if (ACGroupMatchesPattern(group, pat)) return YES;
+	}
+	return NO;
+}
+
+static void ACLoadKeychainEntitlements(void) {
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSMutableArray<NSString *> *allowed = [NSMutableArray array];
+		id kcGroups = ACCopyEntitlementValue(@"keychain-access-groups");
+		if ([kcGroups isKindOfClass:[NSArray class]]) {
+			for (id item in (NSArray *)kcGroups) {
+				if ([item isKindOfClass:[NSString class]] && ((NSString *)item).length > 0) {
+					[allowed addObject:(NSString *)item];
+				}
+			}
+		}
+		NSString *appID = ACCopyEntitlementValue(@"application-identifier");
+		if ([appID isKindOfClass:[NSString class]] && appID.length > 0 && ![allowed containsObject:appID]) {
+			[allowed addObject:appID];
+		}
+		gAllowedKeychainGroups = [allowed copy];
+
+		NSString *prefix = ACTeamPrefixOf(appID);
+		if (!prefix) {
+			for (NSString *g in gAllowedKeychainGroups) {
+				prefix = ACTeamPrefixOf(g);
+				if (prefix) break;
+			}
+		}
+		if (!prefix) {
+			NSString *team = ACCopyEntitlementValue(@"com.apple.developer.team-identifier");
+			if ([team isKindOfClass:[NSString class]] && team.length == 10) prefix = team;
+		}
+		gProcessTeamPrefix = prefix;
+
+		NSString *configured = [gConfig[@"keychainGroup"] isKindOfClass:[NSString class]] ? gConfig[@"keychainGroup"] : nil;
+		if (configured.length > 0 && ACGroupIsAllowed(configured)) {
+			gFallbackKeychainGroup = configured;
+		}
+		if (!gFallbackKeychainGroup) {
+			for (NSString *g in gAllowedKeychainGroups) {
+				if (![g containsString:@"*"]) {
+					gFallbackKeychainGroup = g;
+					break;
+				}
+			}
+		}
+		if (!gFallbackKeychainGroup && [appID isKindOfClass:[NSString class]] && appID.length > 0 && ![appID containsString:@"*"]) {
+			gFallbackKeychainGroup = appID;
+		}
+
+		NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"(unknown)";
+		NSString *exe = [ACExecutablePath() lastPathComponent] ?: @"(unknown)";
+		ACKeychainLog(@"init bid=%@ exe=%@ team=%@ allowed=[%@] fallback=%@ relax=%d",
+					  bid, exe, gProcessTeamPrefix ?: @"(none)",
+					  [gAllowedKeychainGroups componentsJoinedByString:@","],
+					  gFallbackKeychainGroup ?: @"(strip)",
+					  gWantKeychainRelaxAccess ? 1 : 0);
+	});
+}
+
+/// Returns nil if unchanged, NSNull if kSecAttrAccessGroup should be stripped, or NSString replacement.
+static id ACRemapAccessGroup(NSString *group) {
+	if (![group isKindOfClass:[NSString class]] || group.length == 0) return nil;
+	if (ACGroupIsAllowed(group)) return nil;
+
+	NSString *foreignPrefix = ACTeamPrefixOf(group);
+	if (foreignPrefix && gProcessTeamPrefix.length == 10) {
+		NSString *rest = [group substringFromIndex:11];
+		NSString *candidate = [NSString stringWithFormat:@"%@.%@", gProcessTeamPrefix, rest];
+		if (ACGroupIsAllowed(candidate)) {
+			return candidate;
+		}
+	}
+	if (gFallbackKeychainGroup.length > 0) {
+		return gFallbackKeychainGroup;
+	}
+	return [NSNull null];
+}
+
+static NSDictionary *ACRewriteKeychainDict(
+	CFDictionaryRef dict,
+	BOOL relaxAccess,
+	BOOL defaultWhenUnlocked,
+	NSString * __autoreleasing *origGroupOut,
+	NSString * __autoreleasing *newGroupOut,
+	NSString * __autoreleasing *accessChangeOut
+) {
+	if (!dict) return nil;
+	NSDictionary *src = (__bridge NSDictionary *)dict;
+	NSMutableDictionary *mut = nil;
+
+	id groupVal = src[(__bridge id)kSecAttrAccessGroup];
+	if ([groupVal isKindOfClass:[NSString class]]) {
+		id mapped = ACRemapAccessGroup((NSString *)groupVal);
+		if (mapped) {
+			mut = [src mutableCopy];
+			if (origGroupOut) *origGroupOut = (NSString *)groupVal;
+			if (mapped == [NSNull null]) {
+				[mut removeObjectForKey:(__bridge id)kSecAttrAccessGroup];
+				if (newGroupOut) *newGroupOut = @"(stripped)";
+			} else {
+				mut[(__bridge id)kSecAttrAccessGroup] = mapped;
+				if (newGroupOut) *newGroupOut = (NSString *)mapped;
+			}
+		}
+	}
+
+	if (relaxAccess && !src[(__bridge id)kSecAttrAccessControl]) {
+		id acc = src[(__bridge id)kSecAttrAccessible];
+		id replacement = nil;
+		NSString *desc = nil;
+		if (acc && CFEqual((__bridge CFTypeRef)acc, kSecAttrAccessibleWhenUnlocked)) {
+			replacement = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+			desc = @"WhenUnlocked->AfterFirstUnlock";
+		} else if (acc && CFEqual((__bridge CFTypeRef)acc, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)) {
+			replacement = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+			desc = @"WhenUnlockedThisDeviceOnly->AfterFirstUnlockThisDeviceOnly";
+		} else if (!acc && defaultWhenUnlocked) {
+			replacement = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+			desc = @"default->AfterFirstUnlock";
+		}
+		if (replacement) {
+			if (!mut) mut = [src mutableCopy];
+			mut[(__bridge id)kSecAttrAccessible] = replacement;
+			if (accessChangeOut) *accessChangeOut = desc;
+		}
+	}
+
+	return mut;
+}
+
+static void ACLogKeychainOp(const char *op, NSString *origGroup, NSString *newGroup, NSString *accessChange, OSStatus st) {
+	BOOL interesting = (origGroup != nil) || (accessChange != nil) || (st != errSecSuccess && st != errSecItemNotFound);
+	if (!interesting) return;
+	NSInteger n = __sync_add_and_fetch(&gKeychainCallLogCount, 1);
+	if (n > 60) return;
+	ACKeychainLog(@"%s group=%@->%@ access=%@ status=%d",
+				  op,
+				  origGroup ?: @"-",
+				  newGroup ?: @"-",
+				  accessChange ?: @"-",
+				  (int)st);
+}
+
+static OSStatus ac_hook_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
+	NSString *og = nil, *ng = nil, *ac = nil;
+	NSDictionary *rewritten = ACRewriteKeychainDict(attributes, gWantKeychainRelaxAccess, YES, &og, &ng, &ac);
+	OSStatus st = ac_orig_SecItemAdd(rewritten ? (__bridge CFDictionaryRef)rewritten : attributes, result);
+	ACLogKeychainOp("SecItemAdd", og, ng, ac, st);
+	return st;
+}
+
+static OSStatus ac_hook_SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
+	NSString *og = nil, *ng = nil, *ac = nil;
+	NSDictionary *rewritten = ACRewriteKeychainDict(query, NO, NO, &og, &ng, &ac);
+	OSStatus st = ac_orig_SecItemCopyMatching(rewritten ? (__bridge CFDictionaryRef)rewritten : query, result);
+	ACLogKeychainOp("SecItemCopyMatching", og, ng, ac, st);
+	return st;
+}
+
+static OSStatus ac_hook_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) {
+	NSString *og1 = nil, *ng1 = nil, *ac1 = nil;
+	NSString *og2 = nil, *ng2 = nil, *ac2 = nil;
+	NSDictionary *rq = ACRewriteKeychainDict(query, NO, NO, &og1, &ng1, &ac1);
+	NSDictionary *ru = ACRewriteKeychainDict(attributesToUpdate, gWantKeychainRelaxAccess, NO, &og2, &ng2, &ac2);
+	OSStatus st = ac_orig_SecItemUpdate(
+		rq ? (__bridge CFDictionaryRef)rq : query,
+		ru ? (__bridge CFDictionaryRef)ru : attributesToUpdate
+	);
+	ACLogKeychainOp("SecItemUpdate", og1 ?: og2, ng1 ?: ng2, ac2 ?: ac1, st);
+	return st;
+}
+
+static OSStatus ac_hook_SecItemDelete(CFDictionaryRef query) {
+	NSString *og = nil, *ng = nil, *ac = nil;
+	NSDictionary *rewritten = ACRewriteKeychainDict(query, NO, NO, &og, &ng, &ac);
+	OSStatus st = ac_orig_SecItemDelete(rewritten ? (__bridge CFDictionaryRef)rewritten : query);
+	ACLogKeychainOp("SecItemDelete", og, ng, ac, st);
+	return st;
+}
+
+typedef struct {
+	const char *name;
+	void *hook;
+	void **orig;
+} ACKeychainRebind;
+
+static ACKeychainRebind gKeychainRebinds[] = {
+	{"SecItemAdd", (void *)ac_hook_SecItemAdd, (void **)&ac_orig_SecItemAdd},
+	{"SecItemCopyMatching", (void *)ac_hook_SecItemCopyMatching, (void **)&ac_orig_SecItemCopyMatching},
+	{"SecItemUpdate", (void *)ac_hook_SecItemUpdate, (void **)&ac_orig_SecItemUpdate},
+	{"SecItemDelete", (void *)ac_hook_SecItemDelete, (void **)&ac_orig_SecItemDelete},
+};
+#define AC_KEYCHAIN_NREBIND (sizeof(gKeychainRebinds) / sizeof(gKeychainRebinds[0]))
+
+static void ACRebindKeychainImage(const struct mach_header *rawMH, intptr_t slide) {
+	if (!gWantKeychain || !gKeychainHooked || !rawMH) return;
+	if ((const void *)rawMH == gSelfImageHeader) return;
+	if (rawMH->magic != MH_MAGIC_64) return;
+
+	pthread_mutex_lock(&gKeychainRebindLock);
+	if (!gKeychainReboundImages) {
+		gKeychainReboundImages = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
+	}
+	if (CFSetContainsValue(gKeychainReboundImages, rawMH)) {
+		pthread_mutex_unlock(&gKeychainRebindLock);
+		return;
+	}
+	CFSetAddValue(gKeychainReboundImages, rawMH);
+	pthread_mutex_unlock(&gKeychainRebindLock);
+
+	Dl_info di;
+	if (!dladdr(rawMH, &di) || !di.dli_fname) return;
+	if (!strstr(di.dli_fname, ".app/")) return;
+	if (strstr(di.dli_fname, "CydiaSubstrate") ||
+		strstr(di.dli_fname, "ElleKit") ||
+		strstr(di.dli_fname, "BeeperMultiForward") ||
+		strstr(di.dli_fname, "AssignCompat") ||
+		strstr(di.dli_fname, "AssignNotify")) {
+		return;
+	}
+
+	const struct mach_header_64 *mh = (const struct mach_header_64 *)rawMH;
+	if (mh->ncmds > 512 || mh->sizeofcmds > 0x20000) return;
+	const uint8_t *p = (const uint8_t *)(mh + 1);
+	const uint8_t *end = p + mh->sizeofcmds;
+	int hits = 0;
+
+	for (uint32_t c = 0; c < mh->ncmds; c++) {
+		const struct load_command *lc = (const struct load_command *)p;
+		if (p + sizeof(*lc) > end || lc->cmdsize < sizeof(*lc) || p + lc->cmdsize > end) break;
+		if (lc->cmd == LC_SEGMENT_64) {
+			const struct segment_command_64 *sg = (const struct segment_command_64 *)lc;
+			char segname[17] = {0};
+			memcpy(segname, sg->segname, 16);
+			BOOL isConst = !strcmp(segname, "__DATA_CONST") || !strcmp(segname, "__AUTH_CONST");
+			BOOL isData = isConst || !strcmp(segname, "__DATA") || !strcmp(segname, "__AUTH") || !strcmp(segname, "__DATA_DIRTY");
+			if (isData && lc->cmdsize >= sizeof(*sg) + (uint64_t)sg->nsects * sizeof(struct section_64)) {
+				const struct section_64 *sec = (const struct section_64 *)(sg + 1);
+				for (uint32_t s = 0; s < sg->nsects; s++, sec++) {
+					char sectname[17] = {0};
+					memcpy(sectname, sec->sectname, 16);
+					uint32_t type = sec->flags & SECTION_TYPE;
+					BOOL ptrs = type == S_NON_LAZY_SYMBOL_POINTERS || type == S_LAZY_SYMBOL_POINTERS ||
+								!strcmp(sectname, "__got") || !strcmp(sectname, "__auth_got") || !strcmp(sectname, "__la_symbol_ptr");
+					if (!ptrs) continue;
+					if (sec->addr < sg->vmaddr || sec->addr + sec->size > sg->vmaddr + sg->vmsize || (sec->addr & 7) || (sec->size & 7)) continue;
+					uintptr_t *slots = (uintptr_t *)(sec->addr + slide);
+					size_t n = sec->size / sizeof(uintptr_t);
+					for (size_t i = 0; i < n; i++) {
+						uintptr_t v = slots[i] & 0x0000007fffffffffULL;
+						if (!v) continue;
+						for (size_t r = 0; r < AC_KEYCHAIN_NREBIND; r++) {
+							void *orig = *gKeychainRebinds[r].orig;
+							if (!orig || v != ((uintptr_t)orig & 0x0000007fffffffffULL)) continue;
+							vm_address_t page = (vm_address_t)&slots[i] & ~(vm_address_t)(vm_page_size - 1);
+							kern_return_t kr = KERN_SUCCESS;
+							if (isConst) {
+								kr = vm_protect(mach_task_self(), page, vm_page_size, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+							}
+							if (kr != KERN_SUCCESS) break;
+							slots[i] = (uintptr_t)gKeychainRebinds[r].hook;
+							if (slots[i] == (uintptr_t)gKeychainRebinds[r].hook) hits++;
+							if (isConst) {
+								vm_protect(mach_task_self(), page, vm_page_size, false, VM_PROT_READ);
+							}
+							break;
+						}
+					}
+				}
+			}
+		}
+		p += lc->cmdsize;
+	}
+
+	if (hits > 0) {
+		const char *base = strrchr(di.dli_fname, '/');
+		ACKeychainLog(@"rebound %s: %d GOT slot(s)", base ? base + 1 : di.dli_fname, hits);
+	}
+}
+
+static void ACHookKeychain(void) {
+	if (gKeychainHooked) return;
+	gKeychainHooked = YES;
+
+	Dl_info me;
+	if (dladdr((void *)ACHookKeychain, &me)) gSelfImageHeader = me.dli_fbase;
+
+	void *sec = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY);
+	for (size_t r = 0; r < AC_KEYCHAIN_NREBIND; r++) {
+		void *sym = dlsym(RTLD_DEFAULT, gKeychainRebinds[r].name);
+		if (!sym && sec) sym = dlsym(sec, gKeychainRebinds[r].name);
+		*gKeychainRebinds[r].orig = sym;
+	}
+
+	ACLoadKeychainEntitlements();
+
+	uint32_t count = _dyld_image_count();
+	for (uint32_t i = 0; i < count; i++) {
+		ACRebindKeychainImage(_dyld_get_image_header(i), _dyld_get_image_vmaddr_slide(i));
+	}
+}
+
 #pragma mark - Install
 
 static void ACReadConfig(void) {
@@ -772,12 +1190,18 @@ static void ACReadConfig(void) {
 			gWantCloud = YES;
 		}
 	}
+	if ([shim containsObject:@"keychain"]) {
+		gWantKeychain = YES;
+		NSNumber *relax = gConfig[@"keychainRelaxAccess"];
+		gWantKeychainRelaxAccess = [relax isKindOfClass:[NSNumber class]] ? relax.boolValue : YES;
+	}
 
 	NSMutableArray *on = [NSMutableArray array];
 	if (gWantSiri) [on addObject:@"siri"];
 	if (gWantGroups) [on addObject:@"app-groups"];
 	if (gWantPush) [on addObject:@"push"];
 	if (gWantCloud) [on addObject:@"icloud"];
+	if (gWantKeychain) [on addObject:@"keychain"];
 	os_log(ACLog(), "Assign compatibility helper active: %{public}@", on.count ? [on componentsJoinedByString:@", "] : @"nothing");
 }
 
@@ -788,11 +1212,12 @@ static void ACInstall(void) {
 	if (gWantGroups) ACHookGroups();
 	if (gWantPush) ACHookPush();
 	if (gWantCloud) ACHookCloud();
+	if (gWantKeychain) ACHookKeychain();
 }
 
 static void ACOnImage(const struct mach_header *mh, intptr_t slide) {
-	(void)mh; (void)slide;
 	ACInstall();
+	if (gWantKeychain) ACRebindKeychainImage(mh, slide);
 }
 
 __attribute__((constructor))
