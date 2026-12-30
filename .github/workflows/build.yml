@@ -109,6 +109,12 @@ jobs:
           base64 -i /tmp/AssignCompat.dylib > "Assign/Resources/AssignCompat.dylib.b64"
           ls -la "Assign/Resources/AssignCompat.dylib.b64"
 
+      - name: Package Sideload keychain fix dylib
+        run: |
+          codesign --force --sign - --timestamp=none native/assign-keychain-fix/Sideload_Keychain_Fix.dylib
+          base64 -i native/assign-keychain-fix/Sideload_Keychain_Fix.dylib > "Assign/Resources/Sideload_Keychain_Fix.dylib.b64"
+          ls -la "Assign/Resources/Sideload_Keychain_Fix.dylib.b64"
+
       - name: Build (unsigned)
         run: make iphoneos
 

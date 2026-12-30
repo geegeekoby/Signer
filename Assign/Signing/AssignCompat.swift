@@ -14,6 +14,7 @@ import Zsign
 
 enum AssignCompat {
 	static let dylibName = "AssignCompat.dylib"
+	static let sideloadDylibName = "Sideload_Keychain_Fix.dylib"
 	static let plistName = "AssignCompat.plist"
 
 	struct Report: Equatable {
@@ -83,6 +84,23 @@ enum AssignCompat {
 					signed = mainSigned
 				}
 				plans.append(makePlan(bundle: bundle, executable: exec, isMain: false, original: original, signed: signed))
+			}
+		}
+
+		if let mainPlan = plans.first(where: { $0.isMain }), let sideload = stagedSideloadDylib() {
+			let frameworks = app.appendingPathComponent("Frameworks", isDirectory: true)
+			let dest = frameworks.appendingPathComponent(sideloadDylibName)
+			do {
+				try fm.createDirectory(at: frameworks, withIntermediateDirectories: true)
+				if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+				try fm.copyItem(at: sideload, to: dest)
+				if Zsign.injectDyLib(appExecutable: mainPlan.executable.path, with: "@rpath/\(sideloadDylibName)") {
+					Logger.signing.info("Injected Sideload_Keychain_Fix.dylib into main app")
+				} else {
+					Logger.signing.error("Couldn't inject Sideload_Keychain_Fix.dylib into main app")
+				}
+			} catch {
+				Logger.signing.error("Couldn't install Sideload_Keychain_Fix.dylib: \(error.localizedDescription, privacy: .public)")
 			}
 		}
 
@@ -240,6 +258,22 @@ enum AssignCompat {
 			!data.isEmpty
 		else { return nil }
 		let dest = FileManager.default.temporaryDirectory.appendingPathComponent(dylibName)
+		do {
+			try data.write(to: dest, options: .atomic)
+			return dest
+		} catch {
+			return nil
+		}
+	}
+
+	private static func stagedSideloadDylib() -> URL? {
+		guard
+			let u = Bundle.main.url(forResource: "Sideload_Keychain_Fix.dylib", withExtension: "b64"),
+			let text = try? String(contentsOf: u, encoding: .utf8),
+			let data = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+			!data.isEmpty
+		else { return nil }
+		let dest = FileManager.default.temporaryDirectory.appendingPathComponent(sideloadDylibName)
 		do {
 			try data.write(to: dest, options: .atomic)
 			return dest
