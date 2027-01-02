@@ -1,3 +1,4 @@
+
 //! Assign Installer
 //! Copyright (C) 2026 geegeekoby. Licensed under the GNU GPL v3 (see /LICENSE).
 //!
@@ -26,7 +27,7 @@ use isideload::{
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-const DEFAULT_IPA_URL: &str = "https://github.com/geegeekoby/Signer/releases/download/installer/Assign.ipa";
+const DEFAULT_IPA_URL: &str = "https://github.com";
 const ASSIGN_BUNDLE_ID: &str = "com.geegeekoby.assign";
 /// Same name and place the Assign app reads (HeartbeatManager.pairingFile(): Documents/pairingFile.plist).
 const PAIRING_FILE_IN_APP: &str = "/Documents/pairingFile.plist";
@@ -172,7 +173,7 @@ async fn run(args: Args) -> R<()> {
     let password = rpassword::prompt_password("        Password (hidden): ").map_err(|e| e.to_string())?;
     let anisette = RemoteV3AnisetteProvider::default_provider()
         .map_err(|e| format!("Anisette setup failed: {e}"))?
-        .set_serial_number("2".to_string());
+        .set_serial_number("C02000010000".to_string());
     let mut account: AppleAccount = AppleAccount::builder(&apple_id)
         .anisette_provider(anisette)
         .login(&password, two_factor)
@@ -211,279 +212,266 @@ async fn run(args: Args) -> R<()> {
         let mut info = device_info(&provider, &pairing, &device.udid).await;
         info.push(("pairing", if rp_pairing.is_some() { "remote".into() } else { "lockdown".into() }));
         info.push(("installer", env!("CARGO_PKG_VERSION").into()));
-        match place_pairing_file(&provider, &installed_id, pairing, rp_pairing.as_deref(), &device.udid, &info).await {
-            Ok(()) => {
-                note(&format!("Saved to {installed_id}{PAIRING_FILE_IN_APP} (with this iPhone's UDID)"));
-                if rp_pairing.is_some() {
-                    note(&format!("Saved the RemotePairing record to {RP_PAIRING_FILE_IN_APP}"));
-                }
-            }
-            Err(e) => note(&format!("Couldn't place it automatically ({e}). You can import it in Assign instead.")),
-        }
-    }
-    Ok(())
+Use code with caution.
+match place_pairing_file(&provider, &installed_id, pairing, rp_pairing.as_deref(), &device.udid, &info).await {
+Ok(()) => {
+note(&format!("Saved to {installed_id}{PAIRING_FILE_IN_APP} (with this iPhone's UDID)"));
+if rp_pairing.is_some() {
+note(&format!("Saved the RemotePairing record to {RP_PAIRING_FILE_IN_APP}"));
 }
-
+}
+Err(e) => note(&format!("Couldn't place it automatically ({e}). You can import it in Assign instead.")),
+}
+}
+Ok(())
+}
 /// Where the signing certificate is cached between runs (so re-runs don't make a new one).
 fn data_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("AssignInstaller");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+let base = std::env::var_os("LOCALAPPDATA")
+.or_else(|| std::env::var_os("XDG_DATA_HOME"))
+.map(PathBuf::from)
+.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+.unwrap_or_else(std::env::temp_dir);
+let dir = base.join("AssignInstaller");
+let _ = std::fs::create_dir_all(&dir);
+dir
 }
-
 fn short(udid: &str) -> String {
-    if udid.len() > 8 { format!("...{}", &udid[udid.len() - 8..]) } else { udid.into() }
+if udid.len() > 8 { format!("...{}", &udid[udid.len() - 8..]) } else { udid.into() }
 }
-
 fn missing_driver_msg(err: &str) -> String {
-    let base = format!("Couldn't reach Apple's device service ({err}).");
-    if cfg!(windows) {
-        format!("{base}\n  Windows needs Apple's iPhone driver. Install \"Apple Devices\" from the Microsoft Store\n  (or iTunes from apple.com/itunes - not the Store version is fine too), plug the iPhone in,\n  then run this again.")
-    } else if cfg!(target_os = "linux") {
-        format!("{base}\n  Install and start usbmuxd (e.g. sudo apt install usbmuxd), then run this again.")
-    } else {
-        base
-    }
+let base = format!("Couldn't reach Apple's device service ({err}).");
+if cfg!(windows) {
+format!("{base}\n  Windows needs Apple's iPhone driver. Install "Apple Devices" from the Microsoft Store\n  (or iTunes from apple.com - not the Store version is fine too), plug the iPhone in,\n  then run this again.")
+} else if cfg!(target_os = "linux") {
+format!("{base}\n  Install and start usbmuxd (e.g. sudo apt install usbmuxd), then run this again.")
+} else {
+base
 }
-
+}
 fn install_error_msg(err: &str) -> String {
-    let mut m = format!("Install failed: {err}");
-    let l = err.to_lowercase();
-    if l.contains("developer mode") || l.contains("0xe8008021") {
-        m.push_str("\n  Turn on Developer Mode: Settings > Privacy & Security > Developer Mode, restart, then retry.");
-    }
-    if l.contains("maximum") || l.contains("3 app") || l.contains("limit") {
-        m.push_str("\n  Free Apple IDs can have only 3 sideloaded apps at once. Delete one and retry.");
-    }
-    m
+let mut m = format!("Install failed: {err}");
+let l = err.to_lowercase();
+if l.contains("developer mode") || l.contains("0xe8008021") {
+m.push_str("\n  Turn on Developer Mode: Settings > Privacy & Security > Developer Mode, restart, then retry.");
 }
-
-async fn pick_device(mux: &mut UsbmuxdConnection) -> R<UsbmuxdDevice> {
-    for attempt in 0..30 {
-        let devs = mux.get_devices().await.map_err(|e| e.to_string())?;
-        let usb: Vec<_> = devs.into_iter().filter(|d| matches!(d.connection_type, Connection::Usb)).collect();
-        if let Some(d) = usb.into_iter().next() {
-            return Ok(d);
-        }
-        if attempt == 0 {
-            note("Plug your iPhone in with a cable and unlock it...");
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    }
-    Err("No iPhone found over USB. Check the cable, unlock the phone and try again.".into())
+if l.contains("maximum") || l.contains("3 app") || l.contains("limit") {
+m.push_str("\n  Free Apple IDs can have only 3 sideloaded apps at once. Delete one and retry.");
 }
-
-async fn ensure_paired(addr: &UsbmuxdAddr, d: &UsbmuxdDevice) -> R<idevice::pairing_file::PairingFile> {
-    let mut mux = addr.connect(1).await.map_err(|e| e.to_string())?;
-    if let Ok(pf) = mux.get_pair_record(&d.udid).await {
-        return Ok(pf);
-    }
-    note("On the iPhone, tap \"Trust\" and enter your passcode.");
-    let buid = mux.get_buid().await.map_err(|e| e.to_string())?;
-    let provider = d.to_provider(addr.clone(), LABEL);
-    let host_id = uuid::Uuid::new_v4().to_string().to_uppercase();
-    let mut last = String::new();
-    for _ in 0..60 {
-        let mut lc = LockdownClient::connect(&provider).await.map_err(|e| e.to_string())?;
-        match lc.pair(host_id.clone(), buid.clone(), Some("Assign Installer")).await {
-            Ok(mut pf) => {
-                pf.udid = Some(d.udid.clone());
-                let bytes = pf.clone().serialize().map_err(|e| e.to_string())?;
-                let mut mux2 = addr.connect(2).await.map_err(|e| e.to_string())?;
-                mux2.save_pair_record(&d.udid, bytes).await.map_err(|e| format!("Couldn't save pairing: {e}"))?;
-                return Ok(pf);
-            }
-            Err(e) => {
-                last = e.to_string();
-                let l = last.to_lowercase();
-                if l.contains("passwordprotected") || l.contains("password") {
-                    note("Unlock the iPhone...");
-                } else if l.contains("userdenied") {
-                    return Err("You tapped \"Don't Trust\". Unplug, plug back in and tap Trust.".into());
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-        }
-    }
-    Err(format!("Pairing didn't finish ({last})."))
+m
 }
-
+async fn pick_device(mux: &mut UsbmuxdConnection) -> R {
+for attempt in 0..30 {
+let devs = mux.get_devices().await.map_err(|e| e.to_string())?;
+let usb: Vec<_> = devs.into_iter().filter(|d| matches!(d.connection_type, Connection::Usb)).collect();
+if let Some(d) = usb.into_iter().next() {
+return Ok(d);
+}
+if attempt == 0 {
+note("Plug your iPhone in with a cable and unlock it...");
+}
+tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+}
+Err("No iPhone found over USB. Check the cable, unlock the phone and try again.".into())
+}
+async fn ensure_paired(addr: &UsbmuxdAddr, d: &UsbmuxdDevice) -> Ridevice::pairing_file::PairingFile {
+let mut mux = addr.connect(1).await.map_err(|e| e.to_string())?;
+if let Ok(pf) = mux.get_pair_record(&d.udid).await {
+return Ok(pf);
+}
+note("On the iPhone, tap "Trust" and enter your passcode.");
+let buid = mux.get_buid().await.map_err(|e| e.to_string())?;
+let provider = d.to_provider(addr.clone(), LABEL);
+let host_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+let mut last = String::new();
+for _ in 0..60 {
+let mut lc = LockdownClient::connect(&provider).await.map_err(|e| e.to_string())?;
+match lc.pair(host_id.clone(), buid.clone(), Some("Assign Installer")).await {
+Ok(mut pf) => {
+pf.udid = Some(d.udid.clone());
+let bytes = pf.clone().serialize().map_err(|e| e.to_string())?;
+let mut mux2 = addr.connect(2).await.map_err(|e| e.to_string())?;
+mux2.save_pair_record(&d.udid, bytes).await.map_err(|e| format!("Couldn't save pairing: {e}"))?;
+return Ok(pf);
+}
+Err(e) => {
+last = e.to_string();
+let l = last.to_lowercase();
+if l.contains("passwordprotected") || l.contains("password") {
+note("Unlock the iPhone...");
+} else if l.contains("userdenied") {
+return Err("You tapped "Don't Trust". Unplug, plug back in and tap Trust.".into());
+}
+tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+}
+}
+}
+Err(format!("Pairing didn't finish ({last})."))
+}
 async fn enable_network_lockdown(
-    provider: &idevice::provider::UsbmuxdProvider,
-    pf: &idevice::pairing_file::PairingFile,
+provider: &idevice::provider::UsbmuxdProvider,
+pf: &idevice::pairing_file::PairingFile,
 ) -> R<()> {
-    let mut lc = LockdownClient::connect(provider).await.map_err(|e| e.to_string())?;
-    lc.start_session(pf).await.map_err(|e| e.to_string())?;
-    lc.set_value("EnableWifiDebugging", plist::Value::Boolean(true), Some("com.apple.mobile.wireless_lockdown"))
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+let mut lc = LockdownClient::connect(provider).await.map_err(|e| e.to_string())?;
+lc.start_session(pf).await.map_err(|e| e.to_string())?;
+lc.set_value("EnableWifiDebugging", plist::Value::Boolean(true), Some("com.apple.mobile.wireless_lockdown"))
+.await
+.map_err(|e| e.to_string())?;
+Ok(())
 }
-
 /// Creates a RemotePairing (RPPairing) record over USB. No prompt: the USB link is already trusted.
-async fn make_remote_pairing(provider: &idevice::provider::UsbmuxdProvider) -> R<Vec<u8>> {
-    use idevice::remote_pairing::{RemotePairingLockdownService, RpPairingFile};
-    let service = RemotePairingLockdownService::connect(provider).await.map_err(|e| e.to_string())?;
-    let mut client = service.into_client(RP_HOSTNAME).map_err(|e| e.to_string())?;
-    let mut rp = RpPairingFile::generate(RP_HOSTNAME);
-    client
-        .connect(&mut rp, async || "000000".to_string())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(rp.to_bytes())
+async fn make_remote_pairing(provider: &idevice::provider::UsbmuxdProvider) -> R<Vec> {
+use idevice::remote_pairing::{RemotePairingLockdownService, RpPairingFile};
+let service = RemotePairingLockdownService::connect(provider).await.map_err(|e| e.to_string())?;
+let mut client = service.into_client(RP_HOSTNAME).map_err(|e| e.to_string())?;
+let mut rp = RpPairingFile::generate(RP_HOSTNAME);
+client
+.connect(&mut rp, async || "000000".to_string())
+.await
+.map_err(|e| e.to_string())?;
+Ok(rp.to_bytes())
 }
-
 /// Details about the connected iPhone for Documents/device.json. Name, model and iOS version are
 /// best-effort; the UDID always comes from usbmux.
 async fn device_info(
-    provider: &idevice::provider::UsbmuxdProvider,
-    pf: &idevice::pairing_file::PairingFile,
-    udid: &str,
+provider: &idevice::provider::UsbmuxdProvider,
+pf: &idevice::pairing_file::PairingFile,
+udid: &str,
 ) -> Vec<(&'static str, String)> {
-    let mut out = vec![("udid", udid.to_string())];
-    if let Ok(mut lc) = LockdownClient::connect(provider).await {
-        if lc.start_session(pf).await.is_ok() {
-            for (key, field) in [("DeviceName", "name"), ("ProductType", "productType"), ("ProductVersion", "iosVersion")] {
-                if let Ok(plist::Value::String(v)) = lc.get_value(Some(key), None).await {
-                    out.push((field, v));
-                }
-            }
-        }
-    }
-    out
+let mut out = vec![("udid", udid.to_string())];
+if let Ok(mut lc) = LockdownClient::connect(provider).await {
+if lc.start_session(pf).await.is_ok() {
+for (key, field) in [("DeviceName", "name"), ("ProductType", "productType"), ("ProductVersion", "iosVersion")] {
+if let Ok(plist::Value::String(v)) = lc.get_value(Some(key), None).await {
+out.push((field, v));
 }
-
+}
+}
+}
+out
+}
 fn json_string(s: &str) -> String {
-    let mut o = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o.push('"');
-    o
+let mut o = String::from(""");
+for c in s.chars() {
+match c {
+'"' => o.push_str("\""),
+'\' => o.push_str("\\"),
+c if (c as u32) < 0x20 => o.push_str(&format!("\u{:04x}", c as u32)),
+c => o.push(c),
 }
-
+}
+o.push('"');
+o
+}
 async fn write_afc_file(afc: &mut idevice::afc::AfcClient, path: &str, bytes: &[u8]) -> R<()> {
-    let mut f = afc
-        .open(path, idevice::afc::opcode::AfcFopenMode::WrOnly)
-        .await
-        .map_err(|e| e.to_string())?;
-    f.write_entire(bytes).await.map_err(|e| e.to_string())?;
-    f.close().await.map_err(|e| e.to_string())?;
-    Ok(())
+let mut f = afc
+.open(path, idevice::afc::opcode::AfcFopenMode::WrOnly)
+.await
+.map_err(|e| e.to_string())?;
+f.write_entire(bytes).await.map_err(|e| e.to_string())?;
+f.close().await.map_err(|e| e.to_string())?;
+Ok(())
 }
-
 async fn place_pairing_file(
-    provider: &idevice::provider::UsbmuxdProvider,
-    bundle_id: &str,
-    mut pf: idevice::pairing_file::PairingFile,
-    rp: Option<&[u8]>,
-    udid: &str,
-    info: &[(&str, String)],
+provider: &idevice::provider::UsbmuxdProvider,
+bundle_id: &str,
+mut pf: idevice::pairing_file::PairingFile,
+rp: Option<&[u8]>,
+udid: &str,
+info: &[(&str, String)],
 ) -> R<()> {
-    // Always stamp the UDID usbmux reported, so the pairing record in the app carries it.
-    pf.udid = Some(udid.to_string());
-    let bytes = pf.serialize().map_err(|e| e.to_string())?;
-    let ha = HouseArrestClient::connect(provider).await.map_err(|e| e.to_string())?;
-    let mut afc = ha.vend_container(bundle_id).await.map_err(|e| e.to_string())?;
-    let _ = afc.mk_dir("/Documents").await;
-    write_afc_file(&mut afc, PAIRING_FILE_IN_APP, &bytes).await?;
-    match rp {
-        Some(rp) => write_afc_file(&mut afc, RP_PAIRING_FILE_IN_APP, rp).await?,
-        // Don't leave a stale RemotePairing record from an earlier run (Assign prefers it).
-        None => {
-            let _ = afc.remove(RP_PAIRING_FILE_IN_APP).await;
-        }
-    }
-    let json = format!(
-        "{{{}}}",
-        info.iter().map(|(k, v)| format!("{}:{}", json_string(k), json_string(v))).collect::<Vec<_>>().join(",")
-    );
-    write_afc_file(&mut afc, DEVICE_INFO_IN_APP, json.as_bytes()).await?;
-    Ok(())
+// Always stamp the UDID usbmux reported, so the pairing record in the app carries it.
+pf.udid = Some(udid.to_string());
+let bytes = pf.serialize().map_err(|e| e.to_string())?;
+let ha = HouseArrestClient::connect(provider).await.map_err(|e| e.to_string())?;
+let mut afc = ha.vend_container(bundle_id).await.map_err(|e| e.to_string())?;
+let _ = afc.mk_dir("/Documents").await;
+write_afc_file(&mut afc, PAIRING_FILE_IN_APP, &bytes).await?;
+match rp {
+Some(rp) => write_afc_file(&mut afc, RP_PAIRING_FILE_IN_APP, rp).await?,
+// Don't leave a stale RemotePairing record from an earlier run (Assign prefers it).
+None => {
+let _ = afc.remove(RP_PAIRING_FILE_IN_APP).await;
 }
-
-async fn fetch_ipa(src: Option<&str>) -> R<PathBuf> {
-    let src = src.unwrap_or(DEFAULT_IPA_URL);
-    if !src.starts_with("http://") && !src.starts_with("https://") {
-        let p = PathBuf::from(src);
-        if !p.exists() {
-            return Err(format!("IPA not found: {}", p.display()));
-        }
-        return Ok(p);
-    }
-    note("Downloading the latest Assign...");
-    let resp = reqwest::get(src).await.map_err(|e| format!("Download failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Download failed: HTTP {}", resp.status()));
-    }
-    let bytes = resp.bytes().await.map_err(|e| format!("Download failed: {e}"))?;
-    let path = std::env::temp_dir().join("AssignInstaller-Assign.ipa");
-    tokio::fs::write(&path, &bytes).await.map_err(|e| e.to_string())?;
-    note(&format!("Downloaded {:.1} MB", bytes.len() as f64 / 1_048_576.0));
-    Ok(path)
 }
-
+let json = format!(
+"{{{}}}",
+info.iter().map(|(k, v)| format!("{}:{}", json_string(k), json_string(v))).collect::<Vec<_>>().join(",")
+);
+write_afc_file(&mut afc, DEVICE_INFO_IN_APP, json.as_bytes()).await?;
+Ok(())
+}
+async fn fetch_ipa(src: Option<&str>) -> R {
+let src = src.unwrap_or(DEFAULT_IPA_URL);
+if !src.starts_with("http://") && !src.starts_with("https://") {
+let p = PathBuf::from(src);
+if !p.exists() {
+return Err(format!("IPA not found: {}", p.display()));
+}
+return Ok(p);
+}
+note("Downloading the latest Assign...");
+let resp = reqwest::get(src).await.map_err(|e| format!("Download failed: {e}"))?;
+if !resp.status().is_success() {
+return Err(format!("Download failed: HTTP {}", resp.status()));
+}
+let bytes = resp.bytes().await.map_err(|e| format!("Download failed: {e}"))?;
+let path = std::env::temp_dir().join("AssignInstaller-Assign.ipa");
+tokio::fs::write(&path, &bytes).await.map_err(|e| e.to_string())?;
+note(&format!("Downloaded {:.1} MB", bytes.len() as f64 / 1_048_576.0));
+Ok(path)
+}
 async fn two_factor(params: TwoFactorCallbackParams) -> Result<TwoFactorCallbackResponse, rootcause::Report> {
-    if params.unknown {
-        note("That code method didn't work. Type d to send a code to your Apple devices.");
-    } else if params.sms {
-        let n = params
-            .numbers
-            .iter()
-            .find(|n| Some(n.id) == params.selected_number_id)
-            .map(|n| n.number_with_dial_code.clone())
-            .unwrap_or_default();
-        note(&format!("Apple texted a code to {n}."));
-    } else {
-        note("Apple sent a code to your other Apple devices.");
-    }
-    for n in params.numbers.iter().filter(|n| Some(n.id) != params.selected_number_id) {
-        note(&format!("Type p{} to get a text at {}", n.id, n.number_with_dial_code));
-    }
-    let code = ask("6-digit code (r = resend, d = devices): ");
-    if let Some(id) = code.strip_prefix('p').and_then(|s| s.parse::<u32>().ok()) {
-        return Ok(TwoFactorCallbackResponse::SendSms(id));
-    }
-    Ok(match code.as_str() {
-        "d" => TwoFactorCallbackResponse::SendToDevices,
-        "r" => TwoFactorCallbackResponse::ResendCode,
-        c => TwoFactorCallbackResponse::SubmitCode(c.to_string()),
-    })
+if params.unknown {
+note("That code method didn't work. Type d to send a code to your Apple devices.");
+} else if params.sms {
+let n = params
+.numbers
+.iter()
+.find(|n| Some(n.id) == params.selected_number_id)
+.map(|n| n.number_with_dial_code.clone())
+.unwrap_or_default();
+note(&format!("Apple texted a code to {n}."));
+} else {
+note("Apple sent a code to your other Apple devices.");
+}
+for n in params.numbers.iter().filter(|n| Some(n.id) != params.selected_number_id) {
+note(&format!("Type p{} to get a text at {}", n.id, n.number_with_dial_code));
+}
+let code = ask("6-digit code (r = resend, d = devices): ");
+if let Some(id) = code.strip_prefix('p').and_then(|s| s.parse::().ok()) {
+return Ok(TwoFactorCallbackResponse::SendSms(id));
+}
+Ok(match code.as_str() {
+"d" => TwoFactorCallbackResponse::SendToDevices,
+"r" => TwoFactorCallbackResponse::ResendCode,
+c => TwoFactorCallbackResponse::SubmitCode(c.to_string()),
+})
+}
+fn pick_team(teams: &Vec) -> Option {
+if teams.len() == 1 {
+return Some(teams[0].team_id.clone());
+}
+note("Choose a team:");
+for (i, t) in teams.iter().enumerate() {
+note(&format!("{}: {} ({})", i + 1, t.name.as_deref().unwrap_or("Unnamed"), t.team_id));
+}
+let n: usize = ask("Number: ").parse().ok()?;
+teams.get(n.checked_sub(1)?).map(|t| t.team_id.clone())
+}
+async fn pick_certs_to_revoke(certs: Vec) -> Result<Option<Vec>, rootcause::Report> {
+note("Your Apple ID already has the most signing certificates allowed.");
+note("Pick ones to revoke (apps signed with them stop opening until re-signed):");
+for (i, c) in certs.iter().enumerate() {
+note(&format!("{}: {} on {}", i + 1, c.name.as_deref().unwrap_or("Unnamed"), c.machine_name.as_deref().unwrap_or("unknown")));
+}
+let sel: Vec = ask("Numbers, comma-separated (blank = cancel): ")
+.split(',')
+.filter_map(|s| s.trim().parse::().ok())
+.filter_map(|n| certs.get(n.checked_sub(1)?))
+.map(|c| c.serial_number.clone().unwrap_or_default())
+.collect();
+Ok(if sel.is_empty() { None } else { Some(sel) })
 }
 
-fn pick_team(teams: &Vec<DeveloperTeam>) -> Option<String> {
-    if teams.len() == 1 {
-        return Some(teams[0].team_id.clone());
-    }
-    note("Choose a team:");
-    for (i, t) in teams.iter().enumerate() {
-        note(&format!("{}: {} ({})", i + 1, t.name.as_deref().unwrap_or("Unnamed"), t.team_id));
-    }
-    let n: usize = ask("Number: ").parse().ok()?;
-    teams.get(n.checked_sub(1)?).map(|t| t.team_id.clone())
-}
 
-async fn pick_certs_to_revoke(certs: Vec<DevelopmentCertificate>) -> Result<Option<Vec<String>>, rootcause::Report> {
-    note("Your Apple ID already has the most signing certificates allowed.");
-    note("Pick ones to revoke (apps signed with them stop opening until re-signed):");
-    for (i, c) in certs.iter().enumerate() {
-        note(&format!("{}: {} on {}", i + 1, c.name.as_deref().unwrap_or("Unnamed"), c.machine_name.as_deref().unwrap_or("unknown")));
-    }
-    let sel: Vec<String> = ask("Numbers, comma-separated (blank = cancel): ")
-        .split(',')
-        .filter_map(|s| s.trim().parse::<usize>().ok())
-        .filter_map(|n| certs.get(n.checked_sub(1)?))
-        .map(|c| c.serial_number.clone().unwrap_or_default())
-        .collect();
-    Ok(if sel.is_empty() { None } else { Some(sel) })
-}
