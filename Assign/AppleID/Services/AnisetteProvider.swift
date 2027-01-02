@@ -1,11 +1,10 @@
-
 //
 //  AnisetteProvider.swift
 //  Assign
 //
 //  Part of Assign (GPL-3.0-or-later).
 //  Protocol logic ported to Swift from Impactor's plume_core / omnisette
-//  (https://github.com, MPL-2.0, (c) Samara M and contributors).
+//  (https://github.com/claration/impactor, MPL-2.0, (c) Samara M and contributors).
 //  This file is also made available under the Mozilla Public License 2.0;
 //  see docs/licences/MPL-2.0.txt.
 //  Anisette v3 (per-device provisioning through a remote server) with a v1 fallback.
@@ -51,7 +50,29 @@ actor AnisetteProvider {
 
 	/// Base headers (no client-info rewriting); refreshed after 60 s like Impactor does.
 	func baseHeaders() async throws -> [String: String] {
-		if let cached, Date().timeIntervalSince(cachedAt)  [String: String] {
+		if let cached, Date().timeIntervalSince(cachedAt) < 60 { return cached }
+		let server = AnisetteProvider.serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+		let headers: [String: String]
+		do {
+			headers = try await v3Headers(server: server)
+		} catch let v3Error {
+			let saved = AppleIDKeychain.getCodable(State.self, "anisette")
+			if saved?.adiPB != nil && saved?.serverURL == server { throw v3Error }
+			headers = try await v1Headers(server: server)
+		}
+		cached = headers
+		cachedAt = Date()
+		return headers
+	}
+
+	/// Drops cached headers only. The stored machine identity is kept.
+	func reset() {
+		cached = nil
+		cachedAt = .distantPast
+	}
+
+	// MARK: v1
+	private func v1Headers(server: String) async throws -> [String: String] {
 		guard let url = URL(string: server) else { throw AnisetteError.server("Invalid URL") }
 		let (data, _) = try await URLSession.shared.data(from: url)
 		guard let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -179,7 +200,7 @@ actor AnisetteProvider {
 
 	private func provision(server: String, info: ClientInfo, identifier: Data) async throws -> Data {
 		let lookupReq = appleRequest(
-			url: URL(string: "https://apple.com")!,
+			url: URL(string: "https://gsa.apple.com/grandslam/GsService2/lookup")!,
 			method: "GET", info: info, clientInfo: AnisetteProvider.lookupClientInfo, identifier: identifier
 		)
 		let (lookupData, _) = try await URLSession.shared.data(for: lookupReq)
@@ -202,83 +223,86 @@ actor AnisetteProvider {
 			try await task.send(.string(String(decoding: data, as: UTF8.self)))
 		}
 
-Use code with caution.
-while true {
-let message = try await task.receive()
-let text: String
-switch message {
-case .string(let s): text = s
-case .data(let d): text = String(decoding: d, as: UTF8.self)
-@unknown default: continue
+		while true {
+			let message = try await task.receive()
+			let text: String
+			switch message {
+			case .string(let s): text = s
+			case .data(let d): text = String(decoding: d, as: UTF8.self)
+			@unknown default: continue
+			}
+			guard let msg = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+				  let result = msg["result"] as? String
+			else { continue }
+
+			switch result {
+			case "GiveIdentifier":
+				try await send(["identifier": identifier.base64EncodedString()])
+			case "GiveStartProvisioningData":
+				let req = appleRequest(url: startURL, method: "POST", info: info, clientInfo: info.client_info, identifier: identifier, body: try AnisetteProvider.plistBody([:]))
+				let (data, _) = try await URLSession.shared.data(for: req)
+				guard let resp = try AnisetteProvider.plistResponse(data)["Response"] as? [String: Any],
+					  let spim = resp["spim"] as? String
+				else { throw AnisetteError.badResponse("spim") }
+				try await send(["spim": spim])
+			case "GiveEndProvisioningData":
+				guard let cpim = msg["cpim"] as? String else { throw AnisetteError.badResponse("cpim") }
+				let req = appleRequest(url: endURL, method: "POST", info: info, clientInfo: info.client_info, identifier: identifier, body: try AnisetteProvider.plistBody(["cpim": cpim]))
+				let (data, _) = try await URLSession.shared.data(for: req)
+				guard let resp = try AnisetteProvider.plistResponse(data)["Response"] as? [String: Any],
+					  let ptm = resp["ptm"] as? String, let tk = resp["tk"] as? String
+				else { throw AnisetteError.badResponse("ptm/tk") }
+				try await send(["ptm": ptm, "tk": tk])
+			case "ProvisioningSuccess":
+				guard let adi = msg["adi_pb"] as? String, let pb = Data(base64Encoded: adi) else {
+					throw AnisetteError.badResponse("adi_pb")
+				}
+				return pb
+			case "Timeout", "InvalidIdentifier", "StartProvisioningError", "EndProvisioningError", "NonStandard":
+				throw AnisetteError.server((msg["message"] as? String) ?? result)
+			default:
+				continue
+			}
+		}
+	}
 }
-guard let msg = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-let result = msg["result"] as? String
-else { continue }
-switch result {
-case "GiveIdentifier":
-try await send(["identifier": identifier.base64EncodedString()])
-case "GiveStartProvisioningData":
-let req = appleRequest(url: startURL, method: "POST", info: info, clientInfo: info.client_info, identifier: identifier, body: try AnisetteProvider.plistBody([:]))
-let (data, _) = try await URLSession.shared.data(for: req)
-guard let resp = try AnisetteProvider.plistResponse(data)["Response"] as? [String: Any],
-let spim = resp["spim"] as? String
-else { throw AnisetteError.badResponse("spim") }
-try await send(["spim": spim])
-case "GiveEndProvisioningData":
-guard let cpim = msg["cpim"] as? String else { throw AnisetteError.badResponse("cpim") }
-let req = appleRequest(url: endURL, method: "POST", info: info, clientInfo: info.client_info, identifier: identifier, body: try AnisetteProvider.plistBody(["cpim": cpim]))
-let (data, _) = try await URLSession.shared.data(for: req)
-guard let resp = try AnisetteProvider.plistResponse(data)["Response"] as? [String: Any],
-let ptm = resp["ptm"] as? String, let tk = resp["tk"] as? String
-else { throw AnisetteError.badResponse("ptm/tk") }
-try await send(["ptm": ptm, "tk": tk])
-case "ProvisioningSuccess":
-guard let adi = msg["adi_pb"] as? String, let pb = Data(base64Encoded: adi) else {
-throw AnisetteError.badResponse("adi_pb")
-}
-return pb
-case "Timeout", "InvalidIdentifier", "StartProvisioningError", "EndProvisioningError", "NonStandard":
-throw AnisetteError.server((msg["message"] as? String) ?? result)
-default:
-continue
-}
-}
-}
-}
+
 extension AnisetteProvider {
-/// Headers in the three shapes GrandSlam and developer services want (mirrors Impactor's generate_headers).
-func headers(cpd: Bool, clientInfo: Bool, appInfo: Bool) async throws -> [String: String] {
-var h = try await baseHeaders()
-var original: String?
-for key in h.keys where key.lowercased() == "x-mme-client-info" {
-original = h.removeValue(forKey: key)
-}
-if clientInfo, let original {
-var parts = original.components(separatedBy: "<")
-if parts.count > 3, let end = parts[3].firstIndex(of: ">") {
-parts[3] = "com.apple.AuthKit/1 (com.apple.akd/1.0)" + parts[3][end...]
-}
-h["X-Mme-Client-Info"] = parts.joined(separator: "<")
-}
-if appInfo {
-h["X-Apple-App-Info"] = "com.apple.gs.xcode.auth"
-h["X-Xcode-Version"] = "11.2 (11B41)"
-}
-if cpd {
-h["bootstrap"] = "true"
-h["icscrec"] = "true"
-h["loc"] = "en_GB"
-h["pbe"] = "false"
-h["prkgen"] = "true"
-h["svct"] = "iCloud"
-}
-return h
-}
-func clientInfoHeader() async throws -> String {
-let h = try await headers(cpd: false, clientInfo: true, appInfo: false)
-return h["X-Mme-Client-Info"] ?? AnisetteProvider.lookupClientInfo
-}
-func locale() async -> String {
-(try? await baseHeaders())?["X-Apple-Locale"] ?? "en_US"
-}
+	/// Headers in the three shapes GrandSlam and developer services want (mirrors Impactor's generate_headers).
+	func headers(cpd: Bool, clientInfo: Bool, appInfo: Bool) async throws -> [String: String] {
+		var h = try await baseHeaders()
+		var original: String?
+		for key in h.keys where key.lowercased() == "x-mme-client-info" {
+			original = h.removeValue(forKey: key)
+		}
+		if clientInfo, let original {
+			var parts = original.components(separatedBy: "<")
+			if parts.count > 3, let end = parts[3].firstIndex(of: ">") {
+				parts[3] = "com.apple.AuthKit/1 (com.apple.akd/1.0)" + parts[3][end...]
+			}
+			h["X-Mme-Client-Info"] = parts.joined(separator: "<")
+		}
+		if appInfo {
+			h["X-Apple-App-Info"] = "com.apple.gs.xcode.auth"
+			h["X-Xcode-Version"] = "11.2 (11B41)"
+		}
+		if cpd {
+			h["bootstrap"] = "true"
+			h["icscrec"] = "true"
+			h["loc"] = "en_GB"
+			h["pbe"] = "false"
+			h["prkgen"] = "true"
+			h["svct"] = "iCloud"
+		}
+		return h
+	}
+
+	func clientInfoHeader() async throws -> String {
+		let h = try await headers(cpd: false, clientInfo: true, appInfo: false)
+		return h["X-Mme-Client-Info"] ?? AnisetteProvider.lookupClientInfo
+	}
+
+	func locale() async -> String {
+		(try? await baseHeaders())?["X-Apple-Locale"] ?? "en_US"
+	}
 }

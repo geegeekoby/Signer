@@ -172,7 +172,7 @@ async fn run(args: Args) -> R<()> {
     let password = rpassword::prompt_password("        Password (hidden): ").map_err(|e| e.to_string())?;
     let anisette = RemoteV3AnisetteProvider::default_provider()
         .map_err(|e| format!("Anisette setup failed: {e}"))?
-        .set_serial_number("2".to_string());
+        .set_serial_number("C02000010000".to_string());
     let mut account: AppleAccount = AppleAccount::builder(&apple_id)
         .anisette_provider(anisette)
         .login(&password, two_factor)
