@@ -27,7 +27,7 @@ use isideload::{
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-const DEFAULT_IPA_URL: &str = "https://github.com";
+const DEFAULT_IPA_URL: &str = "https://github.com/geegeekoby/Signer/releases/download/installer/Assign.ipa";
 const ASSIGN_BUNDLE_ID: &str = "com.geegeekoby.assign";
 /// Same name and place the Assign app reads (HeartbeatManager.pairingFile(): Documents/pairingFile.plist).
 const PAIRING_FILE_IN_APP: &str = "/Documents/pairingFile.plist";
@@ -242,7 +242,7 @@ if udid.len() > 8 { format!("...{}", &udid[udid.len() - 8..]) } else { udid.into
 fn missing_driver_msg(err: &str) -> String {
 let base = format!("Couldn't reach Apple's device service ({err}).");
 if cfg!(windows) {
-format!("{base}\n  Windows needs Apple's iPhone driver. Install "Apple Devices" from the Microsoft Store\n  (or iTunes from apple.com - not the Store version is fine too), plug the iPhone in,\n  then run this again.")
+format!("{base}\n  Windows needs Apple's iPhone driver. Install "Apple Devices" from the Microsoft Store\n  (or iTunes from apple.com/itunes - not the Store version is fine too), plug the iPhone in,\n  then run this again.")
 } else if cfg!(target_os = "linux") {
 format!("{base}\n  Install and start usbmuxd (e.g. sudo apt install usbmuxd), then run this again.")
 } else {
@@ -473,5 +473,3 @@ let sel: Vec = ask("Numbers, comma-separated (blank = cancel): ")
 .collect();
 Ok(if sel.is_empty() { None } else { Some(sel) })
 }
-
-
