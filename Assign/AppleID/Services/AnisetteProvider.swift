@@ -202,13 +202,13 @@ actor AnisetteProvider {
 			try await task.send(.string(String(decoding: data, as: UTF8.self)))
 		}
 
-		while true {
-			let message = try await task.receive()
-			let text: String
-			switch message {
-			case .string(let s): text = s
-			case .data(let d): text = String(decoding: d, as: UTF8.self)
 Use code with caution.
+while true {
+let message = try await task.receive()
+let text: String
+switch message {
+case .string(let s): text = s
+case .data(let d): text = String(decoding: d, as: UTF8.self)
 @unknown default: continue
 }
 guard let msg = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
